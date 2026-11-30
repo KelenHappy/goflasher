@@ -33,9 +33,13 @@ func addFixtureDependency(t *testing.T, b *Backend, dependant, dependency string
 	requireNoError(t, os.Symlink(dependantReal, filepath.Join(dependencyReal, "holders", dependant)))
 }
 
-func setFixtureMount(t *testing.T, b *Backend, devno, source, point string) {
+type fixtureMount struct {
+	devno, source, point string
+}
+
+func setFixtureMount(t *testing.T, b *Backend, m fixtureMount) {
 	t.Helper()
-	write(t, b.MountInfo, fmt.Sprintf("42 1 %s / %s rw - ext4 %s rw\n", devno, point, source))
+	write(t, b.MountInfo, fmt.Sprintf("42 1 %s / %s rw - ext4 %s rw\n", m.devno, m.point, m.source))
 }
 
 func clearFixtureActivity(t *testing.T, b *Backend) {
@@ -83,7 +87,7 @@ func TestStackedMountedDevicesRejectBackingUSB(t *testing.T) {
 				}
 				dependency = name
 			}
-			setFixtureMount(t, f.Backend, fmt.Sprintf("253:%d", len(tc.stack)-1), "/dev/"+dependency, tc.point)
+			setFixtureMount(t, f.Backend, fixtureMount{devno: fmt.Sprintf("253:%d", len(tc.stack)-1), source: "/dev/" + dependency, point: tc.point})
 
 			got, err := f.RefreshDevice(context.Background(), "FLASH123")
 			requireNoError(t, err)
@@ -119,7 +123,7 @@ func TestUnrelatedDeviceMapperDoesNotRejectUSB(t *testing.T) {
 	clearFixtureActivity(t, f.Backend)
 	addFixtureStackDevice(t, f.Backend, "dm-root", "253:0")
 	addFixtureDependency(t, f.Backend, "dm-root", "nvme0n1p1")
-	setFixtureMount(t, f.Backend, "253:0", "/dev/dm-root", "/")
+	setFixtureMount(t, f.Backend, fixtureMount{devno: "253:0", source: "/dev/dm-root", point: "/"})
 
 	got, err := f.RefreshDevice(context.Background(), "FLASH123")
 	requireNoError(t, err)
@@ -134,7 +138,7 @@ func TestMalformedOrCyclicTopologyFailsClosed(t *testing.T) {
 		clearFixtureActivity(t, f.Backend)
 		addFixtureStackDevice(t, f.Backend, "dm-root", "253:0")
 		addFixtureDependency(t, f.Backend, "dm-root", "sdb2")
-		setFixtureMount(t, f.Backend, "253:0", "/dev/dm-root", "/")
+		setFixtureMount(t, f.Backend, fixtureMount{devno: "253:0", source: "/dev/dm-root", point: "/"})
 		if malformed {
 			real, err := filepath.EvalSymlinks(filepath.Join(f.SysClassBlock, "dm-root"))
 			requireNoError(t, err)

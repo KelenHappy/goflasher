@@ -99,25 +99,45 @@ func TestParseHotplugInfo(t *testing.T) {
 	}
 }
 
-func TestParseDiskGeometryExSize(t *testing.T) {
-	b := make([]byte, 32)
-	binary.LittleEndian.PutUint64(b[24:], 16<<30)
-	size, err := parseDiskGeometryExSize(b)
-	requireNoError(t, err)
-	requireEqual(t, "size", size, uint64(16<<30))
-	if _, err := parseDiskGeometryExSize(b[:31]); err == nil {
-		t.Fatal("short DISK_GEOMETRY_EX accepted")
+func TestParseDiskGeometry(t *testing.T) {
+	tests := []struct {
+		name     string
+		put      func([]byte)
+		parse    func([]byte) (uint64, error)
+		want     uint64
+		shortLen int
+	}{
+		{
+			name: "DISK_GEOMETRY_EX size",
+			put:  func(b []byte) { binary.LittleEndian.PutUint64(b[24:], 16<<30) },
+			parse: func(b []byte) (uint64, error) {
+				return parseDiskGeometryExSize(b)
+			},
+			want:     16 << 30,
+			shortLen: 31,
+		},
+		{
+			name: "DISK_GEOMETRY bytes per sector",
+			put:  func(b []byte) { binary.LittleEndian.PutUint32(b[20:], 4096) },
+			parse: func(b []byte) (uint64, error) {
+				v, err := parseDiskGeometryBytesPerSector(b)
+				return uint64(v), err
+			},
+			want:     4096,
+			shortLen: 23,
+		},
 	}
-}
-
-func TestParseDiskGeometryBytesPerSector(t *testing.T) {
-	b := make([]byte, 32)
-	binary.LittleEndian.PutUint32(b[20:], 4096)
-	size, err := parseDiskGeometryBytesPerSector(b)
-	requireNoError(t, err)
-	requireEqual(t, "bytes per sector", size, uint32(4096))
-	if _, err := parseDiskGeometryBytesPerSector(b[:23]); err == nil {
-		t.Fatal("short DISK_GEOMETRY accepted")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := make([]byte, 32)
+			tt.put(b)
+			got, err := tt.parse(b)
+			requireNoError(t, err)
+			requireEqual(t, "value", got, tt.want)
+			if _, err := tt.parse(b[:tt.shortLen]); err == nil {
+				t.Fatalf("short buffer (%d bytes) accepted", tt.shortLen)
+			}
+		})
 	}
 }
 
