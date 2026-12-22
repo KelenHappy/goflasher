@@ -19,8 +19,8 @@ const (
 	uiScaleBaseline = 0.8
 	// The window is measured in em of the unscaled body text so its pixel
 	// footprint stays put when the ratio changes; only the content zooms.
-	windowWidthEm  = 52
-	windowHeightEm = 44
+	windowWidthEm  = 46.8
+	windowHeightEm = 39.6
 )
 
 // uiScaleChoices are the ratios offered in settings. The ratio is applied by

@@ -20,7 +20,7 @@ the native Win32 backend. macOS implements the same manager with nested PureGo b
 
 ## Requirements
 
-- The Go toolchain version declared by `go.mod` (currently Go 1.26.4).
+- The Go toolchain version declared by `go.mod`.
 - A C compiler and the Linux development libraries required by Fyne.
 - The UDisks2 system service at runtime for unmount and device power-off
   operations; GoFlasher calls it directly over D-Bus and does not invoke
@@ -40,6 +40,29 @@ sudo apt install \
 
 Other distributions may use different package names. GoFlasher does not use
 `xdg-desktop-portal` for image selection.
+
+## Reusable Podman development environment
+
+`packaging/dev` defines a development image with the Ubuntu 24.04 packages the CI
+and Linux release jobs use, the Go version from `go.mod`, and MinGW-w64 to
+cross-compile the Windows GUI. The host needs only Podman, not a C compiler. The
+source is bind-mounted, and Go modules and build results are kept in the named
+volumes `goflasher-gomod` and `goflasher-gocache`, so later runs reuse them. The
+image is rebuilt only when the Go version or the package list changes.
+
+```sh
+podman machine start                          # Windows/macOS only, once per boot
+packaging/dev/dev.sh                          # check, race, gui, and both builds
+packaging/dev/dev.sh gui                      # only the GUI tests
+packaging/dev/dev.sh build-windows            # writes dist/GoFlasher.exe
+packaging/dev/dev.sh run go test ./internal/image
+packaging/dev/dev.sh shell
+```
+
+In PowerShell use `.\packaging\dev\dev.ps1` with the same arguments. Containers run
+without `--privileged` and without any device, so they cannot write to USB media.
+The executables are unsigned and do not link wimlib, so they cannot build Windows
+installer media; release artifacts still come from the release workflow.
 
 ## Native API and command dependencies
 
@@ -332,8 +355,8 @@ started manually. It:
 1. runs the headless tests;
 2. builds the Linux Fyne binary;
 3. builds the Debian, RPM, Arch Linux, and Windows amd64 portable ZIP assets
-   (Windows support is still under development, and the executable is not yet
-   Authenticode signed);
+   (the executable is Authenticode signed only once signing is enabled; see
+   "Windows portable distribution" above);
 4. generates platform checksums;
 5. uploads each platform's files as Actions artifacts; and
 6. on tag builds, attaches them to the same GitHub release.
@@ -347,7 +370,8 @@ The Windows GUI, native Explorer chooser, removable-device discovery, repeated
 identity checks, volume lock/dismount, raw writing, and read-back verification are
 implemented. Native in-process FAT32 formatting, volume locking/dismount, flush,
 and safe eject are also implemented without PowerShell. The release workflow
-produces the signed amd64 portable ZIP and checksum. Hardware-isolated acceptance
+produces the amd64 portable ZIP and checksum, signing the executable when
+`WINDOWS_PRODUCTION_READY` is `true`. Hardware-isolated acceptance
 of the exact release candidate remains mandatory. The supported Windows privilege
 architecture is the single elevated GUI process described above, not a helper or
 service.

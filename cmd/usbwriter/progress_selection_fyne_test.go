@@ -84,7 +84,7 @@ func selectionFixture(t *testing.T, states ...core.State) (*guiController, devic
 	c.view.deviceSelect.Options = []string{deviceDisplay(d)}
 	c.view.deviceSelect.SetSelected(deviceDisplay(d))
 	c.selected = d
-	c.info.Path = "/images/test.img"
+	c.image.info.Path = "/images/test.img"
 	return c, d
 }
 

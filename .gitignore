@@ -32,4 +32,12 @@ go.work.sum
 # .vscode/
 /dist/
 /usbwriter
+
+# Windows resource generated during a build; a leftover would be linked into
+# every later Windows build
+/cmd/usbwriter/*.syso
+
+# Written by "podman machine ssh" under Git Bash; Git on Windows cannot add it
+/NUL
+
 /.claude

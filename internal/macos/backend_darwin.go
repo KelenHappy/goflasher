@@ -262,10 +262,6 @@ func (b *backend) OpenInstallerReader(ctx context.Context, d device.Device) (dev
 	return b.openInstallerSession(ctx, d, os.O_RDONLY)
 }
 
-// installerSectorSize is the only logical sector size the installer's GPT
-// layout is computed for; any other geometry fails closed.
-const installerSectorSize = 512
-
 // dkiocGetBlockSize is DKIOCGETBLOCKSIZE, _IOR('d', 24, uint32_t) in
 // <sys/disk.h>: the logical sector size of a disk device.
 const dkiocGetBlockSize = 0x40046418
@@ -296,22 +292,31 @@ func (b *backend) openInstallerSession(ctx context.Context, d device.Device, fla
 }
 
 func (b *backend) newInstallerSession(f *os.File, size uint64) (*installerSession, error) {
-	blockSize := b.blockSize
-	if blockSize == nil {
-		blockSize = deviceBlockSize
+	if err := b.requireLayoutSector(f.Fd()); err != nil {
+		return nil, err
 	}
-	sector, err := blockSize(f.Fd())
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnsupportedSectorSize, err)
-	}
-	if sector != installerSectorSize {
-		return nil, fmt.Errorf("%w: %d bytes", ErrUnsupportedSectorSize, sector)
-	}
-	disk, err := blockio.NewAligned(f, sector, size)
+	disk, err := blockio.NewAligned(f, fat32.LogicalSectorSize, size)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnsupportedSectorSize, err)
 	}
 	return &installerSession{Aligned: disk, file: f}, nil
+}
+
+// requireLayoutSector fails closed unless the opened disk reports the only
+// logical sector size the FAT32 and GPT layouts are computed for.
+func (b *backend) requireLayoutSector(fd uintptr) error {
+	blockSize := b.blockSize
+	if blockSize == nil {
+		blockSize = deviceBlockSize
+	}
+	sector, err := blockSize(fd)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsupportedSectorSize, err)
+	}
+	if sector != fat32.LogicalSectorSize {
+		return fmt.Errorf("%w: %d bytes", ErrUnsupportedSectorSize, sector)
+	}
+	return nil
 }
 
 // deviceBlockSize asks the disk driver behind fd for its logical sector size.
@@ -407,6 +412,10 @@ func (b *backend) prepareFormat(ctx context.Context, selected device.Device) (di
 		return disk.Disk{}, nil, fmt.Errorf("format FAT32: %w", err)
 	}
 	if err := b.validateOpenedDisk(ctx, d, target.Fd()); err != nil {
+		_ = target.Close()
+		return disk.Disk{}, nil, fmt.Errorf("format FAT32: %w", err)
+	}
+	if err := b.requireLayoutSector(target.Fd()); err != nil {
 		_ = target.Close()
 		return disk.Disk{}, nil, fmt.Errorf("format FAT32: %w", err)
 	}

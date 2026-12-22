@@ -312,8 +312,17 @@ func isBuildFlavor(part string) bool {
 // labelLanguage turns a label part such as ZH-TW into zh-TW, and anything that
 // is not a language-region pair into "".
 func labelLanguage(part string) string {
-	if len(part) != 5 || part[2] != '-' {
+	language, region, ok := strings.Cut(part, "-")
+	if !ok || !isLetterPair(language) || !isLetterPair(region) {
 		return ""
 	}
-	return strings.ToLower(part[:2]) + "-" + part[3:]
+	return strings.ToLower(language) + "-" + region
 }
+
+// isLetterPair reports two upper-case ASCII letters, the shape of both halves
+// of a language-region pair in an upper-cased label.
+func isLetterPair(s string) bool {
+	return len(s) == 2 && isUpperASCII(s[0]) && isUpperASCII(s[1])
+}
+
+func isUpperASCII(c byte) bool { return 'A' <= c && c <= 'Z' }

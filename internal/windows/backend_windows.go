@@ -15,6 +15,7 @@ import (
 
 	"github.com/goflasher/goflasher/internal/blockio"
 	"github.com/goflasher/goflasher/internal/device"
+	"github.com/goflasher/goflasher/internal/fat32"
 	"github.com/goflasher/goflasher/internal/progress"
 )
 
@@ -299,10 +300,6 @@ func (b *Backend) OpenReader(ctx context.Context, d device.Device) (io.ReadClose
 	return &rawReader{SectionReader: io.NewSectionReader(disk, 0, int64(d.Size)), file: f}, nil
 }
 
-// installerSectorSize is the only logical sector size the installer's GPT
-// layout is computed for; any other geometry fails closed.
-const installerSectorSize = 512
-
 // installerSession is a raw disk handle narrowed for the installer builder.
 // \\.\PhysicalDriveN accepts only whole-sector requests, while the FAT32
 // builder and verifier address individual bytes, so all I/O passes through a
@@ -350,10 +347,17 @@ func newInstallerSession(f *managedFile, size uint64) (*installerSession, error)
 	if err != nil {
 		return nil, err
 	}
-	if sector != installerSectorSize {
-		return nil, fmt.Errorf("%w: %d bytes", ErrUnsupportedSectorSize, sector)
+	if err := requireLayoutSector(sector); err != nil {
+		return nil, err
 	}
 	return &installerSession{Aligned: disk, file: f}, nil
+}
+
+func requireLayoutSector(sector uint32) error {
+	if sector != fat32.LogicalSectorSize {
+		return fmt.Errorf("%w: %d bytes", ErrUnsupportedSectorSize, sector)
+	}
+	return nil
 }
 
 // alignedDisk binds an opened raw handle to its own reported logical sector
@@ -364,19 +368,29 @@ func alignedDisk(f *managedFile, size uint64) (*blockio.Aligned, uint32, error) 
 	if !ok {
 		return nil, 0, errors.New("raw disk does not support random access")
 	}
-	sizer, ok := f.nativeFile.(sectorSizer)
-	if !ok {
-		return nil, 0, fmt.Errorf("%w: geometry is unavailable", ErrUnsupportedSectorSize)
-	}
-	sector, err := sizer.logicalSectorSize()
+	sector, err := reportedSectorSize(f.nativeFile)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %w", ErrUnsupportedSectorSize, err)
+		return nil, 0, err
 	}
 	disk, err := blockio.NewAligned(random, sector, size)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", ErrUnsupportedSectorSize, err)
 	}
 	return disk, sector, nil
+}
+
+// reportedSectorSize asks an opened handle for its logical sector size. Every
+// failure is an ErrUnsupportedSectorSize, so an unknown geometry fails closed.
+func reportedSectorSize(f nativeFile) (uint32, error) {
+	sizer, ok := f.(sectorSizer)
+	if !ok {
+		return 0, fmt.Errorf("%w: geometry is unavailable", ErrUnsupportedSectorSize)
+	}
+	sector, err := sizer.logicalSectorSize()
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrUnsupportedSectorSize, err)
+	}
+	return sector, nil
 }
 
 func (b *Backend) Flush(ctx context.Context, d device.Device) error {

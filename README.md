@@ -54,10 +54,12 @@ on Linux, Windows, and macOS.**
   cutover remains gated (see
   [MACOS-CONVERGENCE.md](docs/architecture/MACOS-CONVERGENCE.md)).
 
-GoFlasher does not inspect, identify, or restrict the operating system contained
-inside an image. On every supported host it can therefore write a Linux ISO or
-any other raw disk image in a supported format: `.iso`, `.img`, `.raw`,
-`.iso.gz`, `.img.gz`, `.iso.xz`, or `.img.xz`.
+On every supported host, `.img` and `.raw` images are written byte for byte
+whatever operating system they contain, and so are bootable (hybrid) Linux ISOs.
+All three formats may be compressed with gzip (`.gz`) or XZ (`.xz`). An ISO is
+inspected first: a Windows installer ISO goes to the installer builder described
+above, and an ISO that is neither is refused before the device is touched. The
+operating system name shown for an ISO plays no part in that decision.
 
 ## Build
 See [BUILDING.md](docs/development/BUILDING.md#native-api-and-command-dependencies) for

@@ -65,6 +65,12 @@ func (t readableTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant
 	} else if t.mode == themeModeDark {
 		effectiveVariant = theme.VariantDark
 	}
+	switch name {
+	case theme.ColorNameForegroundOnSuccess, theme.ColorNameForegroundOnWarning, theme.ColorNameForegroundOnError:
+		// Both variants share these bright backgrounds, on which the light
+		// variant's white text is unreadable.
+		return theme.DefaultTheme().Color(name, theme.VariantDark)
+	}
 	if effectiveVariant == theme.VariantDark {
 		switch name {
 		case theme.ColorNameForeground, theme.ColorNameDisabled, theme.ColorNamePlaceHolder:

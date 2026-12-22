@@ -218,3 +218,14 @@ func FuzzIdentify(f *testing.F) {
 		}
 	})
 }
+
+func TestLabelLanguageAcceptsOnlyLetterPairs(t *testing.T) {
+	for part, want := range map[string]string{
+		"ZH-TW": "zh-TW", "EN-US": "en-US",
+		"12-34": "", "EN-1S": "", "E1-US": "", "EN_US": "", "EN-USA": "", "-ENUS": "", "É-US": "", "": "",
+	} {
+		if got := labelLanguage(part); got != want {
+			t.Errorf("labelLanguage(%q) = %q, want %q", part, got, want)
+		}
+	}
+}

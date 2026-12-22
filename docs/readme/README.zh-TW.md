@@ -44,9 +44,10 @@
   Arbitration/IOKit 實作皆已啟用；macOS 的 privileged helper 切換仍受發布閘門管制
   （請參閱 [MACOS-CONVERGENCE.zh-TW.md](../architecture/MACOS-CONVERGENCE.zh-TW.md)）。
 
-GoFlasher 不會分析、辨識或限制映像檔內含的作業系統。因此，在每個支援的主機
-平台上，都可以燒錄 Linux ISO 或其他支援格式的 raw disk image；目前接受
-`.iso`、`.img`、`.raw`，以及以 gzip（`.gz`）或 XZ（`.xz`）壓縮的映像檔。
+在每個支援的主機平台上，`.img` 與 `.raw` 映像不論內含何種作業系統，都會逐位元組
+寫入；可開機的（hybrid）Linux ISO 也是如此。三種格式皆可使用 gzip（`.gz`）或
+XZ（`.xz`）壓縮。ISO 會先經過檢查：Windows 安裝 ISO 交由上述安裝媒體建立功能處理，
+兩者皆非的 ISO 會在動到裝置前拒絕。畫面上顯示的作業系統名稱不影響這項判斷。
 
 GoFlasher 主要是映像檔寫入工具，也可以清除已選取且受支援的 USB 裝置並建立
 名為 `GOFLASHER` 的全裝置 FAT32 檔案系統。Linux、Windows 與 macOS 都使用同一個
@@ -59,9 +60,9 @@ GoFlasher 主要是映像檔寫入工具，也可以清除已選取且受支援�
 macOS 主機**上執行，而不是指映像檔受限於主機平台。在上述三種平台中的任何
 一種主機上，GoFlasher 都能將 Linux ISO 或其他支援的 raw disk image 寫入核准的
 可移除式媒體。Windows 使用原生 Explorer 檔案選擇器，以及 Win32 SetupAPI、
-Configuration Manager、volume-control 與 storage IOCTL；macOS 使用原生 Finder
-選擇器與 `diskutil` 執行探索、卸載及退出。兩者的原始磁碟存取都需要
-提升權限。
+Configuration Manager、volume-control 與 storage IOCTL；macOS 使用 AppKit
+檔案選擇器，並以 Disk Arbitration 與 IOKit 執行探索、卸載及退出。兩者的原始磁碟
+存取都需要提升權限。
 
 目前的後端會讀取 Linux 的 sysfs、procfs 與 udev 資訊，並透過 system D-Bus 直接
 呼叫 UDisks2 執行卸載及關閉裝置電源，不需要 `udisksctl` CLI。請勿以 root 身分執行
@@ -71,9 +72,9 @@ polkit 呼叫由 root 擁有的專用權限提升輔助程式。
 這不表示所有平台都已完全不依賴主機指令。Linux 直接讀取 `/run/udev/data` 補充裝置
 分類，只以 `pkexec` 啟動權限提升輔助程式。Windows 的磁碟探索、身分驗證、raw I/O、
 volume lock/dismount、flush、格式化及退出都使用原生 API，不啟動 CLI；建立 Windows
-安裝媒體時，`install.wim` 也由連結進程式的 wimlib 在程式內分割；macOS 仍使用
-`diskutil` 管理裝置及 `osascript` 開啟原生選擇器，但格式化在程式內完成。三個平台的原生版本都會在 CI 中建置及測試，
-但 Windows/macOS 仍需要原生主機權限及實體媒體驗收才能發布。完整邊界及改用原生 API
+安裝媒體時，`install.wim` 也由連結進程式的 wimlib 在程式內分割；macOS 的
+裝置管理、檔案選擇器與格式化同樣使用原生 API 或在程式內完成，不呼叫 `diskutil` 或
+`osascript`。三個平台的原生版本都會在 CI 中建置及測試，但 Windows/macOS 仍需要原生主機權限及實體媒體驗收才能發布。完整邊界及改用原生 API
 的方向請參閱 [BUILDING.md](../development/BUILDING.md#native-api-and-command-dependencies)。
 
 ## 預先建置的下載套件
@@ -163,8 +164,8 @@ go test ./...
 go build -trimpath -tags fyne,no_emoji -o dist/goflasher ./cmd/usbwriter
 ```
 
-在專用權限提升輔助程式完成前，需使用 `sudo` 啟動本機建置的程式，才能存取
-`/dev/rdiskN`。GoFlasher 只會顯示被明確認定為外接可移除式 USB 媒體的實體磁碟，
+請勿以 `sudo` 執行 GUI。存取 `/dev/rdiskN` 需要的專用權限提升輔助程式尚未完成，
+因此在 macOS 上還不能以一般方式寫入裝置。GoFlasher 只會顯示被明確認定為外接可移除式 USB 媒體的實體磁碟，
 並在存取前重新驗證其實體裝置樹身分。
 
 ## 語言
@@ -211,9 +212,9 @@ checksum；Authenticode簽章尚未啟用，exact artifact仍須完成實體硬�
 Windows永久採單一elevated GUI process，不使用helper、service或跨程序IPC。
 Linux仍維持polkit與受限helper架構。
 
-macOS GUI、原生 Finder 選擇器、可移除式 USB 後端、原始寫入、回讀驗證與
-`diskutil` 退出操作均已實作。正式發布前仍需要實體硬體隔離測試、專用權限提升
-輔助程式、簽署與 notarization，以及發行工作流程。
+macOS GUI、AppKit 檔案選擇器、可移除式 USB 後端、原始寫入、回讀驗證，以及透過
+Disk Arbitration 退出裝置均已實作。正式發布前仍需要實體硬體隔離測試、專用權限提升
+輔助程式，以及簽署與 notarization。
 
 ## 改善建議與錯誤回報
 

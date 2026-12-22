@@ -215,7 +215,7 @@ func newTestController(t *testing.T) *guiController {
 	w := test.NewWindow(nil)
 	tr := i18n.New("en")
 	v := newApplicationView(tr, w)
-	w.SetContent(windowContent(tr, v))
+	w.SetContent(rootContent(v))
 	c := &guiController{tr: tr, view: v, machine: core.NewStateMachine(), app: a}
 	c.initLogging()
 	return c

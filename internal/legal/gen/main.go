@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 )
 
 var (
-	licenseNamePattern = regexp.MustCompile(`^(LICENSE|COPYING|NOTICE)(\..*)?$`)
+	licenseNamePattern = regexp.MustCompile(`^(LICENSE|COPYING|NOTICE)([._-].*)?$`)
 	unsafeNameChars    = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 )
 
@@ -132,8 +133,8 @@ func (g generator) addCompiledModules(modules map[string]string, target releaseT
 	return nil
 }
 
-// stageModuleTexts copies each module's root license files and returns the
-// index entries describing them.
+// stageModuleTexts copies each module's license files and returns the index
+// entries describing them.
 func (g generator) stageModuleTexts(modules map[string]string) ([]indexEntry, error) {
 	paths := make([]string, 0, len(modules))
 	for path := range modules {
@@ -156,30 +157,54 @@ type module struct {
 	path, dir string
 }
 
-// copyModuleLicenses copies every root license file of m and fails when the
-// module ships none, so an unlicensed dependency cannot reach a release.
+// copyModuleLicenses copies every license file of m, its own first, and fails
+// when its root has none, so an unlicensed dependency cannot reach a release.
 func (g generator) copyModuleLicenses(m module) ([]string, error) {
-	listing, err := os.ReadDir(m.dir)
+	sources, err := licenseFiles(m.dir)
 	if err != nil {
 		return nil, err
 	}
-	safe := unsafeNameChars.ReplaceAllString(m.path, "_")
-	var files []string
-	for _, entry := range listing {
-		if !entry.Type().IsRegular() || !licenseNamePattern.MatchString(entry.Name()) {
-			continue
-		}
-		name := safe + "_" + entry.Name()
-		if err := copyFile(filepath.Join(m.dir, entry.Name()), filepath.Join(g.modulesDir(), name)); err != nil {
+	if len(sources) == 0 || strings.Contains(sources[0], "/") {
+		return nil, fmt.Errorf("compiled module %s has no root license file", m.path)
+	}
+	files := make([]string, 0, len(sources))
+	for _, source := range sources {
+		name := unsafeNameChars.ReplaceAllString(m.path+"_"+source, "_")
+		if err := copyFile(filepath.Join(m.dir, filepath.FromSlash(source)), filepath.Join(g.modulesDir(), name)); err != nil {
 			return nil, err
 		}
 		files = append(files, "modules/"+name)
 	}
-	if len(files) == 0 {
-		return nil, fmt.Errorf("compiled module %s has no root license file", m.path)
-	}
-	sort.Strings(files)
 	return files, nil
+}
+
+// uncompiledDirs hold test fixtures and separate programs, whose licenses do
+// not apply to the GUI binary.
+var uncompiledDirs = map[string]bool{"testdata": true, "cmd": true}
+
+// licenseFiles lists the license files under dir as slash-separated relative
+// paths, root files first. Nested ones cover material a module carries under
+// other terms, such as Fyne's fonts and the GLFW C library.
+func licenseFiles(dir string) ([]string, error) {
+	var files []string
+	err := fs.WalkDir(os.DirFS(dir), ".", func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && uncompiledDirs[entry.Name()]:
+			return fs.SkipDir
+		case entry.Type().IsRegular() && licenseNamePattern.MatchString(entry.Name()) && filepath.Ext(path) != ".go":
+			files = append(files, path)
+		}
+		return nil
+	})
+	sort.Slice(files, func(i, j int) bool {
+		if a, b := strings.Count(files[i], "/"), strings.Count(files[j], "/"); a != b {
+			return a < b
+		}
+		return files[i] < files[j]
+	})
+	return files, err
 }
 
 // stageGoLicense copies the Go project's license, which covers the runtime

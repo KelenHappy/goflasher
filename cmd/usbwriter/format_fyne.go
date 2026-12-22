@@ -16,15 +16,18 @@ import (
 
 func (c *guiController) formatDevice() {
 	formatter, ok := c.backend.(device.FAT32Formatter)
-	if !ok || c.selected.Path == "" {
+	// The dialog does not block hotplug scans, which may replace or clear
+	// c.selected; what gets erased must be the device the user confirmed.
+	target := c.selected
+	if !ok || target.Path == "" {
 		dialog.ShowInformation(c.tr.T("dialog.not_ready.title"), c.tr.T("dialog.format.not_ready"), c.view.window)
 		return
 	}
-	body := widget.NewLabel(c.tr.T("format.confirm.body", c.selected.Vendor, c.selected.Model, c.selected.Path, float64(c.selected.Size)/1e9, c.selected.Serial))
+	body := widget.NewLabel(c.tr.T("format.confirm.body", target.Vendor, target.Model, target.Path, float64(target.Size)/1e9, target.Serial))
 	body.Wrapping = fyne.TextWrapWord
 	confirm := dialog.NewCustomConfirm(c.tr.T("format.confirm.title"), c.tr.T("format.confirm.accept"), c.tr.T("action.cancel"), body, func(ok bool) {
 		if ok {
-			c.runFormat(formatter, c.selected)
+			c.runFormat(formatter, target)
 		}
 	}, c.view.window)
 	confirm.SetDismissText(c.tr.T("action.cancel"))
@@ -39,9 +42,10 @@ func (c *guiController) runFormat(formatter device.FAT32Formatter, target device
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	c.formatProgress = progress.Update{}
+	c.outcome = nil
 	c.lock(true)
 	c.view.start.Disable()
-	c.view.status.SetText(c.tr.T("status.formatting"))
+	c.view.status.Set(toneWorking, c.tr.T("status.formatting"))
 	c.view.bar.SetValue(0)
 	c.view.bar.Show()
 	c.view.metrics.SetText(c.tr.T("metrics.empty"))
@@ -69,7 +73,7 @@ func (c *guiController) consumeFormatProgress(updates <-chan progress.Update) {
 		fyne.Do(func() {
 			c.formatProgress = u
 			c.view.bar.SetValue(overallProgress(u, false))
-			c.view.status.SetText(c.tr.T("stage." + string(u.Stage)))
+			c.view.status.Set(toneWorking, c.tr.T("stage."+string(u.Stage)))
 			c.view.metrics.SetText(c.tr.T("metrics.formatting", int(u.BytesProcessed)))
 		})
 	}
@@ -78,6 +82,7 @@ func (c *guiController) consumeFormatProgress(updates <-chan progress.Update) {
 func (c *guiController) finishFormat(err error) {
 	c.cancel = nil
 	c.operation = operationNone
+	reached := int(c.formatProgress.BytesProcessed)
 	c.formatProgress = progress.Update{}
 	c.lock(false)
 	c.view.start.Enable()
@@ -87,12 +92,18 @@ func (c *guiController) finishFormat(err error) {
 	}
 	c.view.bar.Show()
 	if err != nil {
-		c.view.status.SetText(c.tr.T("status.failed", err))
+		c.showOutcome(func() {
+			c.view.status.Set(toneFailed, c.tr.T("status.failed", userError(c.tr, err)))
+			c.view.metrics.SetText(c.tr.T("metrics.formatting", reached))
+		})
 		c.logEvent(slog.LevelError, "log.error", err)
 		dialog.ShowError(err, c.view.window)
 		return
 	}
-	c.view.status.SetText(c.tr.T("status.format.complete"))
+	c.showOutcome(func() {
+		c.view.status.Set(toneReady, c.tr.T("status.format.complete"))
+		c.view.metrics.SetText(c.tr.T("metrics.formatting", 100))
+	})
 	c.view.bar.SetValue(1)
 	c.logEvent(slog.LevelInfo, "log.format.complete")
 	c.refresh()

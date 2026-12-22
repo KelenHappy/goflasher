@@ -13,6 +13,7 @@ import (
 	"github.com/goflasher/goflasher/internal/blockio"
 	"github.com/goflasher/goflasher/internal/device"
 	"github.com/goflasher/goflasher/internal/disk"
+	"github.com/goflasher/goflasher/internal/fat32"
 )
 
 type fakeManager struct {
@@ -188,7 +189,7 @@ func installerSessionTestBackend(t *testing.T) (*backend, device.Device, *[]int)
 	}
 	b.fstat = func(_ int, st *syscall.Stat_t) error { st.Mode, st.Rdev = syscall.S_IFCHR, 7; return nil }
 	b.stat = func(_ string, st *syscall.Stat_t) error { st.Mode, st.Rdev = syscall.S_IFCHR, 7; return nil }
-	b.blockSize = func(uintptr) (uint32, error) { return installerSectorSize, nil }
+	b.blockSize = func(uintptr) (uint32, error) { return fat32.LogicalSectorSize, nil }
 	return b, selected, &flags
 }
 
@@ -230,6 +231,27 @@ func TestInstallerSessionRejectsUnsupportedSectorSize(t *testing.T) {
 	b.blockSize = func(uintptr) (uint32, error) { return 0, syscall.ENOTTY }
 	if _, err := b.OpenInstallerReader(context.Background(), selected); !errors.Is(err, ErrUnsupportedSectorSize) {
 		t.Fatalf("geometry unavailable: %v, want %v", err, ErrUnsupportedSectorSize)
+	}
+}
+
+func TestFormatRejectsUnsupportedSectorSizeBeforeWriting(t *testing.T) {
+	for name, blockSize := range map[string]func(uintptr) (uint32, error){
+		"4K-native disk":       func(uintptr) (uint32, error) { return 4096, nil },
+		"geometry unavailable": func(uintptr) (uint32, error) { return 0, syscall.ENOTTY },
+	} {
+		b, selected, _ := installerSessionTestBackend(t)
+		b.blockSize = blockSize
+		path := filepath.Join(t.TempDir(), "format")
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		b.openFormat = func(string) (formatTarget, error) { return os.OpenFile(path, os.O_RDWR, 0) }
+		if err := b.FormatFAT32(context.Background(), selected, "GOFLASHER", nil); !errors.Is(err, ErrUnsupportedSectorSize) {
+			t.Errorf("%s: %v, want %v", name, err, ErrUnsupportedSectorSize)
+		}
+		if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+			t.Errorf("%s: the disk was written before it was refused", name)
+		}
 	}
 }
 

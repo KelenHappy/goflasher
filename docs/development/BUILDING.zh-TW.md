@@ -13,7 +13,7 @@ Raw-device backend與Fyne GUI可在Linux、Windows及macOS建置。Windows使用
 
 ## 需求
 
-- `go.mod` 宣告的Go toolchain版本（目前為Go 1.26.4）。
+- `go.mod` 宣告的Go toolchain版本。
 - Fyne需要的C compiler及Linux development libraries（僅為GUI build requirement）。
 - Linux runtime需UDisks2 system service負責unmount與power-off；不呼叫 `udisksctl`。
 - Linux受限raw-device操作需polkit/`pkexec`。
@@ -25,6 +25,27 @@ Ubuntu 24.04：
 sudo apt update
 sudo apt install gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev udisks2
 ```
+
+## 可重複使用的Podman開發環境
+
+`packaging/dev`提供一個開發映像，內容為CI與Linux release相同的Ubuntu 24.04套件、
+`go.mod`指定的Go版本，以及用來cross-compile Windows GUI的MinGW-w64。主機只需安裝
+Podman，不需C compiler。原始碼以bind mount掛入，Go module與build cache存放於具名
+volume（`goflasher-gomod`、`goflasher-gocache`），因此第一次之後都會沿用；只有Go版本
+或套件清單改變時才會重建映像。
+
+```powershell
+podman machine start                                   # 僅Windows/macOS，每次開機一次
+.\packaging\dev\dev.ps1                                # check、race、gui及兩種build
+.\packaging\dev\dev.ps1 gui                            # 只跑GUI測試
+.\packaging\dev\dev.ps1 build-windows                  # 產生dist\GoFlasher.exe
+.\packaging\dev\dev.ps1 run go test ./internal/image    # 任意command
+.\packaging\dev\dev.ps1 shell
+```
+
+Linux、macOS或Git Bash請改用`packaging/dev/dev.sh`，參數相同。Container不使用
+`--privileged`也不掛入任何裝置，不能用來寫入USB。產出的執行檔未簽章且未連結wimlib
+（無法建立Windows安裝媒體），僅供開發；正式artifact仍由release workflow產生。
 
 ## Native API與command dependency
 
@@ -229,11 +250,11 @@ cd dist && sha256sum --check SHA256SUMS
 
 ## GitHub Actions release
 
-`.github/workflows/release.yml`在符合`v*`的tag或manual dispatch執行：headless tests、Linux package與Windows amd64 portable ZIP（Windows支援尚未開發完成，executable目前未經Authenticode簽章）、產生各平台checksum並上傳Actions artifact；`v*` tag build會把平台assets附加到同一個GitHub Release。Manual run只產生Actions artifact，不發布Release。
+`.github/workflows/release.yml`在符合`v*`的tag或manual dispatch執行：headless tests、Linux package與Windows amd64 portable ZIP（executable僅在啟用簽章後才有Authenticode簽章，見上方「Windows portable distribution」）、產生各平台checksum並上傳Actions artifact；`v*` tag build會把平台assets附加到同一個GitHub Release。Manual run只產生Actions artifact，不發布Release。
 
 ## Windows release boundary
 
-GUI、Explorer chooser、native discovery、repeated identity check、volume lock/dismount、raw write、read-back、in-process FAT32、flush及safe eject已實作且不依賴PowerShell。Release workflow會產生已簽章的amd64 portable ZIP與checksum；exact release candidate仍必須通過hardware-isolated acceptance。Windows支援的權限架構是上述單一elevated GUI process，不使用helper或service。
+GUI、Explorer chooser、native discovery、repeated identity check、volume lock/dismount、raw write、read-back、in-process FAT32、flush及safe eject已實作且不依賴PowerShell。Release workflow會產生amd64 portable ZIP與checksum，並在`WINDOWS_PRODUCTION_READY`為`true`時簽章；exact release candidate仍必須通過hardware-isolated acceptance。Windows支援的權限架構是上述單一elevated GUI process，不使用helper或service。
 
 ## macOS尚待完成
 

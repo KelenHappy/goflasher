@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // EventKey carries a record's stable message catalog ID, so an exported log
@@ -164,24 +166,54 @@ func (r *redactor) attr(_ []string, a slog.Attr) slog.Attr {
 	return a
 }
 
-// apply replaces every case-insensitive occurrence of the secret in s.
+// apply replaces every case-insensitive occurrence of the secret in s. It
+// steps by rune, because the two cases of a letter may differ in encoded
+// length: "Ⱥ" takes two bytes and "ⱥ" three.
 func (rl rule) apply(s string) string {
-	old := rl.secret
 	var b strings.Builder
 	last := 0
-	for i := 0; i+len(old) <= len(s); {
-		if strings.EqualFold(s[i:i+len(old)], old) {
+	for i := 0; i < len(s); {
+		if n := foldedPrefixLen(s[i:], rl.secret); n > 0 {
 			b.WriteString(s[last:i])
 			b.WriteString(rl.replacement)
-			i += len(old)
+			i += n
 			last = i
 			continue
 		}
-		i++
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
 	}
 	if last == 0 {
 		return s
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// foldedPrefixLen returns the length of the prefix of s that equals secret
+// without regard to case, or 0 when s does not start with it.
+func foldedPrefixLen(s, secret string) int {
+	n := 0
+	for len(secret) > 0 {
+		want, wantSize := utf8.DecodeRuneInString(secret)
+		got, gotSize := utf8.DecodeRuneInString(s[n:])
+		// Undecodable bytes, legal in Unix file names, all decode to the same
+		// rune, so those are compared as bytes.
+		if s[n:n+gotSize] != secret[:wantSize] && (want == utf8.RuneError || !sameFold(want, got)) {
+			return 0
+		}
+		secret = secret[wantSize:]
+		n += gotSize
+	}
+	return n
+}
+
+// sameFold reports whether a and b are the same letter in any case.
+func sameFold(a, b rune) bool {
+	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
+		if r == b {
+			return true
+		}
+	}
+	return a == b
 }

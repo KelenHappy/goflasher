@@ -115,3 +115,20 @@ func TestDisplayIgnoresAttributes(t *testing.T) {
 		t.Fatalf("displayed %q", got)
 	}
 }
+
+func TestRedactFoldsCaseAcrossEncodedLengths(t *testing.T) {
+	for _, tc := range []struct{ secret, text, want string }{
+		{`C:\Users\Élodie`, `open c:\users\éLODIE\a.iso`, `open ~\a.iso`},
+		// The two cases of these letters take a different number of bytes.
+		{"/home/ⱥlex", "open /home/ȺLEX/a.iso twice /home/ⱥlex/b.iso", "open ~/a.iso twice ~/b.iso"},
+		{"/home/ȺLEX", "x/home/ⱥlex", "x~"},
+		{"/home/使用者", "錯誤：/HOME/使用者/映像.iso", "錯誤：~/映像.iso"},
+		{"/home/使用者", "/home/使用", "/home/使用"},
+		// Unix file names may hold bytes that are not UTF-8.
+		{"/home/\xff", "/home/\xfe/a /home/\xff/b", "/home/\xfe/a ~/b"},
+	} {
+		if got := NewHistory(1, tc.secret).redactor.text(tc.text); got != tc.want {
+			t.Errorf("redact %q in %q = %q, want %q", tc.secret, tc.text, got, tc.want)
+		}
+	}
+}

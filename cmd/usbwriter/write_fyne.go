@@ -32,17 +32,23 @@ func (c *guiController) startWrite() {
 		return
 	}
 	_ = c.machine.Transition(core.Confirming)
+	// Starting settles on the image shown now; a detection still running for a
+	// later choice must not replace it under the preview or the write.
+	c.detectGeneration++
+	c.outcome = nil
+	c.writeProgress = progress.Update{}
+	c.view.metrics.SetText(c.tr.T("metrics.empty"))
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	c.lock(true)
 	c.view.start.SetText(c.tr.T("action.cancel"))
-	c.view.status.SetText(c.tr.T("stage.inspecting"))
+	c.view.status.Set(toneWorking, c.tr.T("stage.inspecting"))
 	c.view.bar.Show()
 	c.view.bar.SetValue(0)
 	go func() {
 		var preview core.PlanSummary
 		err := c.runRecovered("preview", func() (err error) {
-			preview, err = (&core.Service{Backend: c.backend}).Preview(ctx, c.info, c.selected)
+			preview, err = (&core.Service{Backend: c.backend}).Preview(ctx, c.image.info, c.selected)
 			return err
 		})
 		fyne.Do(func() { c.finishPreview(preview, err) })
@@ -72,16 +78,20 @@ func (c *guiController) finishPreviewError(err error) {
 	c.lock(false)
 	c.view.start.SetText(c.tr.T("action.start"))
 	if errors.Is(err, context.Canceled) {
-		c.view.status.SetText(c.tr.T("status.cancelled"))
+		c.showOutcome(func() { c.view.status.Set(toneWarning, c.tr.T("status.cancelled")) })
 		return
 	}
+	c.showOutcome(func() {
+		c.view.status.Set(toneFailed, c.tr.T("status.failed", c.tr.T(core.ErrorMessageID(err))))
+		c.view.metrics.SetText(c.tr.T("metrics.empty"))
+	})
 	c.logEvent(slog.LevelError, "log.error", err)
 	c.logger.Debug("preview failed", "kind", core.ErrorMessageID(err))
 	dialog.ShowError(fmt.Errorf("%s: %w", c.tr.T(core.ErrorMessageID(err)), err), c.view.window)
 }
 
 func (c *guiController) previewConfirmationText(preview core.PlanSummary) string {
-	bodyText := c.tr.T("confirm.body", c.selected.Vendor, c.selected.Model, c.selected.Path, float64(c.selected.Size)/1e9, c.selected.Serial, filepath.Base(c.info.Path), float64(c.info.CompressedSize)/(1<<20))
+	bodyText := c.tr.T("confirm.body", c.selected.Vendor, c.selected.Model, c.selected.Path, float64(c.selected.Size)/1e9, c.selected.Serial, filepath.Base(c.image.info.Path), float64(c.image.info.CompressedSize)/(1<<20))
 	if preview.Class == string(core.ImageWindowsISO) {
 		split, reason := c.localizedSplitPlan(preview.SplitRequired)
 		bodyText += "\n\n" + c.tr.T("plan.windows.summary", preview.PartitionTable, preview.Filesystem, preview.BootMode, split, reason, float64(preview.RequiredCapacity)/(1<<30), float64(preview.RequiredTemporarySpace)/(1<<30), float64(preview.AvailableTemporarySpace)/(1<<30))
@@ -124,7 +134,7 @@ func startActionKey(state core.State) string {
 func (c *guiController) cancelWrite() {
 	if c.cancel != nil {
 		c.cancel()
-		c.view.status.SetText(c.tr.T("status.cancelling"))
+		c.view.status.Set(toneWarning, c.tr.T("status.cancelling"))
 		c.logEvent(slog.LevelWarn, "log.cancel")
 	}
 }
@@ -134,16 +144,17 @@ func (c *guiController) confirmWrite(ok bool) {
 		_ = c.machine.Transition(core.Ready)
 		c.lock(false)
 		c.view.start.SetText(c.tr.T("action.start"))
+		c.showReady()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	c.view.start.SetText(c.tr.T("action.cancel"))
-	c.view.status.SetText(c.tr.T("status.preparing"))
+	c.view.status.Set(toneWorking, c.tr.T("status.preparing"))
 	c.view.bar.Show()
 	c.view.bar.SetValue(0)
 	c.logEvent(slog.LevelInfo, "log.start")
-	c.logger.Debug("write requested", append([]any{"image", c.info.Path, "format", c.info.Format, "installer", c.installerRun, "verify", c.view.verifyCheck.Checked, "eject", c.view.ejectCheck.Checked}, deviceAttrs(c.selected)...)...)
+	c.logger.Debug("write requested", append([]any{"image", c.image.info.Path, "format", c.image.info.Format, "installer", c.installerRun, "verify", c.view.verifyCheck.Checked, "eject", c.view.ejectCheck.Checked}, deviceAttrs(c.selected)...)...)
 	updates := make(chan progress.Update, 32)
 	progressDone := make(chan struct{})
 	go func() {
@@ -153,7 +164,7 @@ func (c *guiController) confirmWrite(ok bool) {
 	go func() {
 		var result core.RunResult
 		err := c.runRecovered("write", func() (err error) {
-			result, err = (&core.Service{Backend: c.backend, State: c.machine}).Run(ctx, core.RunRequest{Image: c.info, Target: c.selected, Options: core.RunOptions{Verify: c.view.verifyCheck.Checked, Eject: c.view.ejectCheck.Checked}, Updates: updates})
+			result, err = (&core.Service{Backend: c.backend, State: c.machine}).Run(ctx, core.RunRequest{Image: c.image.info, Target: c.selected, Options: core.RunOptions{Verify: c.view.verifyCheck.Checked, Eject: c.view.ejectCheck.Checked}, Updates: updates})
 			return err
 		})
 		if errors.Is(err, errInternal) {
@@ -175,7 +186,8 @@ func (c *guiController) consumeWriteProgress(updates <-chan progress.Update) {
 			c.logger.Debug("stage", "stage", stage, "processed", u.BytesProcessed, "total", u.TotalBytes)
 		}
 		fyne.Do(func() {
-			c.view.status.SetText(c.tr.T("stage." + string(u.Stage)))
+			c.writeProgress = u
+			c.view.status.Set(toneWorking, c.tr.T("stage."+string(u.Stage)))
 			c.view.bar.SetValue(c.runProgress(u))
 			c.view.metrics.SetText(c.progressMetrics(u))
 		})
@@ -197,17 +209,25 @@ func (c *guiController) finishWrite(result core.RunResult, runErr error) {
 }
 
 func (c *guiController) showWriteFailure(runErr error) {
-	c.view.status.SetText(c.tr.T("status.failed", userError(c.tr, runErr)))
+	cancelled := c.machine.State() == core.Cancelled
+	c.showOutcome(func() {
+		if cancelled {
+			c.view.status.Set(toneWarning, c.tr.T("status.cancelled"))
+		} else {
+			c.view.status.Set(toneFailed, c.tr.T("status.failed", userError(c.tr, runErr)))
+		}
+		c.view.metrics.SetText(c.progressMetrics(c.writeProgress))
+	})
 	c.logEvent(slog.LevelError, "log.error", runErr)
 	c.logger.Debug("write failed", "state", c.machine.State(), "kind", core.ErrorMessageID(runErr))
-	if c.machine.State() == core.Cancelled {
-		c.view.status.SetText(c.tr.T("status.cancelled"))
-	}
 	c.view.start.SetText(c.tr.T("action.retry"))
 }
 
 func (c *guiController) showWriteSuccess(result core.RunResult) {
-	c.view.status.SetText(c.tr.T("status.complete"))
+	c.showOutcome(func() {
+		c.view.status.Set(toneReady, c.tr.T("status.complete"))
+		c.view.metrics.SetText(c.tr.T("metrics.complete", result.AverageBytesPerSecond/(1<<20), result.Elapsed.Round(time.Second)))
+	})
 	c.view.bar.SetValue(1)
 	if result.PlanKind == core.PlanWindowsInstaller {
 		c.logEvent(slog.LevelInfo, "log.installer.complete", result.FilesWritten, result.WIMParts, localBool(c.tr, result.SemanticVerified), localBool(c.tr, result.Ejected), result.Elapsed.Round(time.Second))
@@ -217,7 +237,6 @@ func (c *guiController) showWriteSuccess(result core.RunResult) {
 	c.logger.Debug("write result", "plan", result.PlanKind, "bytes", result.BytesWritten, "elapsed", result.Elapsed,
 		"source_sha256", result.SourceSHA256, "target_sha256", result.TargetSHA256, "manifest_sha256", result.ManifestSHA256,
 		"verified", result.Verified, "semantic_verification", result.SemanticVerification, "ejected", result.Ejected)
-	c.view.metrics.SetText(c.tr.T("metrics.complete", result.AverageBytesPerSecond/(1<<20), result.Elapsed.Round(time.Second)))
 	c.view.start.SetText(c.tr.T("action.restart"))
 }
 

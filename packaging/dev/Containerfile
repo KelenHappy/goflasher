@@ -1,0 +1,21 @@
+# Reusable development image: the ubuntu-24.04 toolchain the CI and Linux
+# release jobs use, plus MinGW-w64 to cross-compile the Windows GUI. Source is
+# bind-mounted by dev.sh/dev.ps1 rather than copied, so only a new Go version
+# or package list rebuilds the image. Release artifacts still come from CI.
+ARG GO_VERSION
+FROM docker.io/library/golang:${GO_VERSION} AS go
+
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates git file ripgrep shellcheck \
+      gcc libc6-dev pkg-config \
+      libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev \
+      gcc-mingw-w64-x86-64 \
+      dpkg-dev rpm zstd \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory /src
+COPY --from=go /usr/local/go /usr/local/go
+ENV GOPATH=/go GOCACHE=/cache/go-build GOTOOLCHAIN=local PATH=/usr/local/go/bin:/go/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WORKDIR /src
+CMD ["bash"]

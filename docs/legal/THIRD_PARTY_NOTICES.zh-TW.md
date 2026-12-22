@@ -2,14 +2,15 @@
 
 [English](THIRD_PARTY_NOTICES.md)
 
-本聲明記載目前已明確檢視的第三方元件；final artifact完整compiled Go module inventory
-仍必須另行產生及核准，本文件本身不代表已完成clearance。GoFlasher的GPL-3.0不會取代
+本聲明說明除了附上授權文字之外還有其他義務的第三方元件。所有compiled Go module的分類
+見`docs/legal/RELEASE-COMPLIANCE.md`，其授權文字皆顯示於「設定」。每次release仍須另行
+核准，本文件本身不代表已完成clearance。GoFlasher的GPL-3.0不會取代
 各元件條款；元件僅適用於包含它的平台artifact。
 
 ## github.com/ulikunitz/xz
 
 - 用途：純 Go XZ 編碼器與解碼器
-- 版本：v0.5.16（來自 `go.mod`）
+- 版本：v0.5.18（來自 `go.mod`）
 - 授權：BSD 3-Clause
 - 上游：<https://github.com/ulikunitz/xz>
 
@@ -22,7 +23,7 @@
 ## github.com/ebitengine/purego
 
 - 用途：不使用CGo的macOS system framework binding
-- 版本：v0.11.1（來自 `go.mod`）
+- 版本：v0.11.3（來自 `go.mod`）
 - 授權：Apache License 2.0
 - 上游：<https://github.com/ebitengine/purego>
 
@@ -41,6 +42,19 @@ GoFlasher在macOS native adapter使用PureGo。PureGo
 `/usr/share/doc/goflasher/copyright`，Arch 套件置於
 `/usr/share/licenses/goflasher/LICENSE`，macOS bundle 置於
 `Contents/Resources/legal/LICENSE`。
+
+## Go module內含的第三方內容
+
+部分module夾帶適用其他條款的內容；這些授權文字與該module的授權一併內嵌，並顯示於
+「設定」的同一項目：
+
+- `fyne.io/fyne/v2`：Noto Sans與Inter字型（SIL Open Font License 1.1），以及DejaVu
+  Sans Mono for Powerline（Bitstream Vera與Arev條款）。字型依Fyne所附原樣內嵌，未修改。
+- `github.com/go-gl/glfw/v3.4/glfw`：GLFW C library（zlib/libpng授權），編譯進每個GUI
+  executable。其Wayland protocol程式碼、glad loader與MinGW header的條款（MIT、
+  Vulkan header的Apache-2.0，以及兩個Wine header的LGPL-2.1-or-later）載於各原始檔。
+- `github.com/go-text/typesetting`：HarfBuzz的移植（MIT）。
+- `github.com/fyne-io/image`：ICO reader（Apache License 2.0）與writer（BSD 3-Clause）。
 
 ## wimlib / libwim
 

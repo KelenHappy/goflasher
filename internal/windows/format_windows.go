@@ -91,6 +91,20 @@ func (a *winAPI) formatFAT32(ctx context.Context, r diskRecord, label string, up
 		return err
 	}
 	defer f.Close()
+	return formatOpenDisk(ctx, f, r.Size, label, updates)
+}
+
+// formatOpenDisk writes a FAT32 filesystem over the whole opened disk. Format
+// lays out 512-byte sectors, so any other geometry is refused before the first
+// write.
+func formatOpenDisk(ctx context.Context, f nativeFile, size uint64, label string, updates chan<- progress.Update) error {
+	sector, err := reportedSectorSize(f)
+	if err != nil {
+		return err
+	}
+	if err := requireLayoutSector(sector); err != nil {
+		return err
+	}
 	target, ok := f.(fat32.Device)
 	if !ok {
 		return errors.New("raw disk does not support random-access formatting")
@@ -99,7 +113,7 @@ func (a *winAPI) formatFAT32(ctx context.Context, r diskRecord, label string, up
 	// stalling the format, and cancellation is observed by fat32.Format itself.
 	err = fat32.Format(ctx, fat32.Request{
 		Device: target,
-		Size:   r.Size,
+		Size:   size,
 		Label:  label,
 		Progress: func(percent uint64) {
 			if updates == nil {

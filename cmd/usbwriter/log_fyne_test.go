@@ -105,11 +105,11 @@ func TestBuildDescription(t *testing.T) {
 
 func TestSaveLogButtonFollowsLanguage(t *testing.T) {
 	c := newTestController(t)
-	if got := c.view.saveLog.Text; got != "Save log" {
+	if got := c.view.saveLog.tip; got != "Save log" {
 		t.Fatalf("English label = %q", got)
 	}
 	onGUI(func() { c.setLanguage(i18n.TraditionalChinese) })
-	if got := c.view.saveLog.Text; got != "儲存記錄" {
+	if got := c.view.saveLog.tip; got != "儲存記錄" {
 		t.Fatalf("Traditional Chinese label = %q", got)
 	}
 }

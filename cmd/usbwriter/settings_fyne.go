@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/lang"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/goflasher/goflasher/internal/i18n"
@@ -160,21 +161,26 @@ func (c *guiController) setLanguage(locale i18n.Locale) {
 
 func (c *guiController) translateControls() {
 	tr := c.tr
+	c.view.deviceSelect.PlaceHolder = lang.L("(Select one)")
+	c.view.deviceSelect.Refresh()
 	c.view.window.SetTitle(tr.T("window.title"))
 	c.view.verifyCheck.SetText(tr.T("option.verify"))
 	c.view.ejectCheck.SetText(tr.T("option.eject"))
 	c.view.start.SetText(tr.T(startActionKey(c.machine.State())))
 	c.view.format.SetText(tr.T("action.format_fat32"))
 	c.view.choose.SetText(tr.T("action.choose"))
-	c.view.refresh.SetText(tr.T("action.rescan"))
-	c.view.saveLog.SetText(tr.T("action.save_log"))
-	c.view.settings.SetText(tr.T("action.settings"))
+	c.view.refresh.setTip(tr.T("action.rescan"))
+	c.view.saveLog.setTip(tr.T("action.save_log"))
+	c.view.settings.setTip(tr.T("action.settings"))
+	c.view.close.SetText(tr.T("action.close"))
 	c.view.logPanel.Items[0].Title = tr.T("log.details")
-	c.view.deviceCard.SetTitle(tr.T("card.device"))
-	c.view.imageCard.SetTitle(tr.T("card.image"))
-	c.view.imageInfoCard.SetTitle(tr.T("card.image_info"))
-	c.view.optionsCard.SetTitle(tr.T("card.options"))
-	c.view.progressCard.SetTitle(tr.T("card.progress"))
+	c.view.advancedPanel.Items[0].Title = tr.T("device.advanced")
+	c.view.deviceTitle.SetText(tr.T("section.device"))
+	c.view.optionsTitle.SetText(tr.T("section.options"))
+	c.view.progressTitle.SetText(tr.T("section.status"))
+	c.view.deviceLabel.SetText(tr.T("card.device"))
+	c.view.imageLabel.SetText(tr.T("card.image"))
+	c.view.footer.SetText(tr.T("log.devices", len(c.devices)))
 }
 
 func (c *guiController) translateSelectionDetails() {
@@ -184,11 +190,7 @@ func (c *guiController) translateSelectionDetails() {
 	} else {
 		c.updateDeviceDetail()
 	}
-	if c.info.Path == "" {
-		c.view.imageInfo.SetText(tr.T("image.empty"))
-	} else {
-		c.view.imageInfo.SetText(tr.T("image.details", c.info.Format, c.info.Compression, float64(c.info.CompressedSize)/(1<<20)))
-	}
+	c.view.imageInfo.SetText(c.imageDetails())
 }
 
 func (c *guiController) translateOperationStatus() {
@@ -196,8 +198,12 @@ func (c *guiController) translateOperationStatus() {
 		c.translateFormatStatus()
 		return
 	}
+	if c.outcome != nil && !c.busy() {
+		c.outcome()
+		return
+	}
 	if isReadyState(c.machine.State()) {
-		c.view.status.SetText(c.tr.T("status.ready"))
+		c.view.status.Set(toneReady, c.tr.T("status.ready"))
 		c.view.metrics.SetText(c.tr.T("metrics.empty"))
 	}
 }
@@ -209,6 +215,6 @@ func (c *guiController) translateFormatStatus() {
 		status = "stage." + string(c.formatProgress.Stage)
 		metrics = c.tr.T("metrics.formatting", int(c.formatProgress.BytesProcessed))
 	}
-	c.view.status.SetText(c.tr.T(status))
+	c.view.status.Set(toneWorking, c.tr.T(status))
 	c.view.metrics.SetText(metrics)
 }

@@ -47,7 +47,7 @@ func (c *guiController) finishRefresh(generation uint64, list []device.Device, r
 	c.refreshCancel = nil
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			c.view.status.SetText(c.tr.T("error.devices", err))
+			c.view.status.Set(toneFailed, c.tr.T("error.devices", err))
 			c.logEvent(slog.LevelError, "error.devices", err)
 		}
 		return
@@ -64,6 +64,7 @@ func (c *guiController) showDevices(list []device.Device, report device.ScanRepo
 	c.view.deviceSelect.Options = options
 	c.view.deviceSelect.Refresh()
 	c.reconcileSelection()
+	c.view.footer.SetText(c.tr.T("log.devices", len(list)))
 	c.logEvent(slog.LevelInfo, "log.devices", len(list))
 	for _, d := range list {
 		c.logger.Debug("device available", deviceAttrs(d)...)
@@ -80,9 +81,13 @@ func (c *guiController) selectDevice(value string) {
 		if deviceDisplay(d) != value {
 			continue
 		}
+		// A rescan selects the same device again, which must keep its outcome.
+		if !device.SameIdentity(c.selected, d) {
+			c.leaveFinishedState()
+		}
 		c.selected = d
 		c.updateDeviceDetail()
-		advanceSelection(c.machine, c.info.Path != "", core.ImageSelected, core.DeviceSelected)
+		advanceSelection(c.machine, c.image.info.Path != "", core.ImageSelected, core.DeviceSelected)
 		c.view.format.Enable()
 		return
 	}
@@ -112,7 +117,7 @@ func (c *guiController) forgetDevice() {
 	c.view.deviceSelect.ClearSelected()
 	c.view.deviceDetail.SetText(c.tr.T("device.none"))
 	c.view.format.Disable()
-	retreatSelection(c.machine, c.info.Path != "")
+	retreatSelection(c.machine, c.image.info.Path != "")
 	c.view.start.SetText(c.tr.T(startActionKey(c.machine.State())))
 }
 

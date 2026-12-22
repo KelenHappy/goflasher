@@ -2,9 +2,11 @@
 
 [Traditional Chinese / 繁體中文版](THIRD_PARTY_NOTICES.zh-TW.md)
 
-This notice documents components reviewed explicitly so far. The complete
-compiled Go-module inventory for a final artifact is still release metadata and
-must be generated and approved; this file alone is not evidence of clearance.
+This notice details the components with obligations beyond carrying their
+license text. Every compiled Go module is classified in
+`docs/legal/RELEASE-COMPLIANCE.md`, and all of their texts are shown under
+Settings. Each release still needs its own approval; this file alone is not
+evidence of clearance.
 GoFlasher's GPL-3.0 license does not replace the notices and license terms that
 apply to these components. A component applies only to platform builds that
 include it.
@@ -12,7 +14,7 @@ include it.
 ## github.com/ulikunitz/xz
 
 - Purpose: pure-Go XZ encoder and decoder
-- Version: v0.5.16 (from `go.mod`)
+- Version: v0.5.18 (from `go.mod`)
 - License: BSD 3-Clause
 - Upstream: <https://github.com/ulikunitz/xz>
 
@@ -27,7 +29,7 @@ application bundle, package, or accompanying documentation.
 ## github.com/ebitengine/purego
 
 - Purpose: bindings to documented macOS system frameworks without CGo
-- Version: v0.11.1 (from `go.mod`)
+- Version: v0.11.3 (from `go.mod`)
 - License: Apache License 2.0
 - Upstream: <https://github.com/ebitengine/purego>
 
@@ -47,6 +49,22 @@ because the distribution policies require one: Debian and RPM packages place it
 at `/usr/share/doc/goflasher/copyright`, Arch packages at
 `/usr/share/licenses/goflasher/LICENSE`, and the macOS bundle at
 `Contents/Resources/legal/LICENSE`.
+
+## Third-party material inside Go modules
+
+Some modules carry material under terms of its own. Those texts are embedded
+beside the module's license and shown in the same Settings entry:
+
+- `fyne.io/fyne/v2`: the Noto Sans and Inter fonts (SIL Open Font License 1.1)
+  and DejaVu Sans Mono for Powerline (Bitstream Vera and Arev terms). The fonts
+  are embedded unmodified as Fyne ships them.
+- `github.com/go-gl/glfw/v3.4/glfw`: the GLFW C library (zlib/libpng license),
+  compiled into every GUI executable. Its Wayland protocol code, glad loader and
+  MinGW headers state their terms (MIT, Apache-2.0 for the Vulkan header, and
+  LGPL-2.1-or-later for the two Wine headers) in the source files.
+- `github.com/go-text/typesetting`: a port of HarfBuzz (MIT).
+- `github.com/fyne-io/image`: ICO reader (Apache License 2.0) and writer
+  (BSD 3-Clause).
 
 ## wimlib / libwim
 

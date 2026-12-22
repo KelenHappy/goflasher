@@ -387,3 +387,15 @@ func TestInspectContextCancelled(t *testing.T) {
 		t.Fatalf("InspectContext() error = %v, want context.Canceled", err)
 	}
 }
+
+func TestDetectReportsEmptyFileAsUnsupported(t *testing.T) {
+	for _, name := range []string{"empty.iso", "empty.img.gz", "empty.raw.xz"} {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Detect(path); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("Detect(%s) = %v, want ErrUnsupported", name, err)
+		}
+	}
+}

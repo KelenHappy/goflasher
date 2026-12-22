@@ -4,6 +4,7 @@ package main
 
 import (
 	"image/color"
+	"math"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -49,4 +50,38 @@ func TestThemeModeForcesRequestedPalette(t *testing.T) {
 	if color.NRGBAModel.Convert(foreground) != color.NRGBAModel.Convert(wantForeground) {
 		t.Errorf("light foreground under dark OS variant = %v, want %v", foreground, wantForeground)
 	}
+}
+
+func TestStatusTonesAreReadableInEveryTheme(t *testing.T) {
+	for _, mode := range []themeMode{themeModeLight, themeModeDark} {
+		appTheme := newReadableTheme(mode, defaultUIScale)
+		for _, pair := range [][2]fyne.ThemeColorName{
+			{theme.ColorNameSuccess, theme.ColorNameForegroundOnSuccess},
+			{theme.ColorNameWarning, theme.ColorNameForegroundOnWarning},
+			{theme.ColorNameError, theme.ColorNameForegroundOnError},
+		} {
+			ratio := contrastRatio(appTheme.Color(pair[0], theme.VariantLight), appTheme.Color(pair[1], theme.VariantLight))
+			if ratio < 4.5 {
+				t.Errorf("%s: %s on %s has contrast %.1f, want at least 4.5", mode, pair[1], pair[0], ratio)
+			}
+		}
+	}
+}
+
+// contrastRatio is the WCAG 2 contrast ratio of two opaque colors.
+func contrastRatio(a, b color.Color) float64 {
+	la, lb := luminance(a), luminance(b)
+	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+}
+
+func luminance(c color.Color) float64 {
+	r, g, b, _ := c.RGBA()
+	linear := func(v uint32) float64 {
+		s := float64(v) / 0xffff
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*linear(r) + 0.7152*linear(g) + 0.0722*linear(b)
 }

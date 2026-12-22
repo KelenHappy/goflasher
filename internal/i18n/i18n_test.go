@@ -1,6 +1,9 @@
 package i18n
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseLocale(t *testing.T) {
 	tests := map[string]Locale{"zh_TW.UTF-8": TraditionalChinese, "zh-CN": SimplifiedChinese, "zh-Hans": SimplifiedChinese, "ja_JP.UTF-8": Japanese, "jp": Japanese, "en_US.UTF-8": English, "C": English, "": English}
@@ -93,5 +96,28 @@ func assertExplicitTranslation(t *testing.T, locale Locale, key string) {
 	}
 	if message == key {
 		t.Errorf("%s translation for %s falls back to its key", locale, key)
+	}
+}
+
+// TestSimplifiedChineseHasNoTraditionalCharacters looks for characters that
+// exist only in Traditional Chinese text among the words this catalog uses.
+func TestSimplifiedChineseHasNoTraditionalCharacters(t *testing.T) {
+	const traditionalOnly = "檢規劃暫區擷檔驗證統寫進壓縮裝選擇開關閉語設備記錄儲載錯誤無標識執顯時間"
+	for id, message := range catalogs[SimplifiedChinese] {
+		for _, r := range message {
+			if strings.ContainsRune(traditionalOnly, r) {
+				t.Errorf("%s contains Traditional character %q: %s", id, r, message)
+			}
+		}
+	}
+}
+
+func TestMessagesDoNotAlignWithSpaces(t *testing.T) {
+	for locale, catalog := range catalogs {
+		for id, message := range catalog {
+			if strings.Contains(message, "  ") {
+				t.Errorf("%s %s is padded with spaces: %q", locale, id, message)
+			}
+		}
 	}
 }

@@ -140,6 +140,9 @@ func Detect(path string) (Info, error) {
 	}
 	magic := make([]byte, 6)
 	n, readErr := io.ReadFull(file, magic)
+	if readErr == io.EOF {
+		return Info{}, fmt.Errorf("%w: image file is empty", ErrUnsupported)
+	}
 	if readErr != nil && readErr != io.ErrUnexpectedEOF {
 		return Info{}, readErr
 	}

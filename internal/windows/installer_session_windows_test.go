@@ -193,3 +193,24 @@ func TestRawWriterHandlesImageSizeThatIsNotASectorMultiple(t *testing.T) {
 	requireEqual(t, "byte after image", disk.data[len(image)], byte(0xEE))
 	requireEqual(t, "misaligned device request", disk.misalignedRequest, false)
 }
+
+func TestFormatRejectsUnsupportedGeometryBeforeWriting(t *testing.T) {
+	tests := []struct {
+		name string
+		disk *fakeDisk
+		wrap func(*fakeDisk) nativeFile
+	}{
+		{"4Kn sectors", newFakeDisk(fakeDiskSize, 4096), func(d *fakeDisk) nativeFile { return d }},
+		{"geometry query fails", &fakeDisk{data: make([]byte, fakeDiskSize), sector: 512, sectorErr: errors.New("IOCTL failed")}, func(d *fakeDisk) nativeFile { return d }},
+		{"no geometry", newFakeDisk(fakeDiskSize, 512), func(d *fakeDisk) nativeFile { return &ungaugedDisk{disk: d} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := formatOpenDisk(context.Background(), tt.wrap(tt.disk), fakeDiskSize, "GOFLASHER", nil)
+			requireErrorIs(t, err, ErrUnsupportedSectorSize)
+			if !bytes.Equal(tt.disk.data, make([]byte, fakeDiskSize)) {
+				t.Fatal("format wrote to a disk with unsupported geometry")
+			}
+		})
+	}
+}

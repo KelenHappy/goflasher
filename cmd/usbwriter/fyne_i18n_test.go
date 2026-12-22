@@ -63,3 +63,16 @@ func TestOverallProgressDoesNotCompleteBeforeWorkflow(t *testing.T) {
 		t.Fatalf("verification progress completed before finalization: %v", got)
 	}
 }
+
+func TestFyneCatalogsTranslateTheSameStrings(t *testing.T) {
+	for name, catalog := range map[string]map[string]any{"zh-TW": fyneTraditionalChinese, "zh-CN": fyneSimplifiedChinese, "ja": fyneJapanese} {
+		for key := range fyneEnglish {
+			if _, ok := catalog[key]; !ok {
+				t.Errorf("%s lacks Fyne string %q", name, key)
+			}
+		}
+		if len(catalog) != len(fyneEnglish) {
+			t.Errorf("%s has %d Fyne strings, English has %d", name, len(catalog), len(fyneEnglish))
+		}
+	}
+}
