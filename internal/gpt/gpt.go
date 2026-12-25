@@ -13,12 +13,12 @@ import (
 )
 
 const (
-	EntryCount      uint32 = 128
-	EntrySize       uint32 = 128
-	HeaderSize      uint32 = 92
-	alignmentBytes  uint64 = 1 << 20
-	entryArrayBytes        = uint64(EntryCount) * uint64(EntrySize)
-	espName                = "EFI System Partition"
+	EntryCount      uint32    = 128
+	EntrySize       uint32    = 128
+	HeaderSize      uint32    = 92
+	alignmentBytes  byteCount = 1 << 20
+	entryArrayBytes           = byteCount(EntryCount) * byteCount(EntrySize)
+	espName                   = "EFI System Partition"
 )
 
 var ErrInvalidLayout = errors.New("invalid GPT layout")
@@ -33,25 +33,25 @@ func (g GUID) MarshalBinary() []byte {
 }
 
 type Layout struct {
-	LogicalSectorSize           uint64
-	TotalLBAs                   uint64
-	FirstUsableLBA              uint64
-	LastUsableLBA               uint64
-	PartitionStartLBA           uint64
-	PartitionEndLBA             uint64
-	PrimaryEntriesLBA           uint64
-	BackupEntriesLBA            uint64
+	LogicalSectorSize           SectorSize
+	TotalLBAs                   LBA
+	FirstUsableLBA              LBA
+	LastUsableLBA               LBA
+	PartitionStartLBA           LBA
+	PartitionEndLBA             LBA
+	PrimaryEntriesLBA           LBA
+	BackupEntriesLBA            LBA
 	DiskGUID                    GUID
 	PartitionGUID               GUID
 	primaryHeader, backupHeader headerSector
 	entries                     []byte
 }
 
-// lba is a logical block address, or a count of logical blocks.
-type lba uint64
+// LBA is a logical block address, or a count of logical blocks.
+type LBA uint64
 
 // alignUp rounds l up to a multiple of a, failing on overflow or a zero a.
-func (l lba) alignUp(a lba) (lba, bool) {
+func (l LBA) alignUp(a LBA) (LBA, bool) {
 	if a == 0 {
 		return 0, false
 	}
@@ -66,61 +66,92 @@ func (l lba) alignUp(a lba) (lba, bool) {
 	return l + d, true
 }
 
-// sectorSize is the logical sector size every LBA is measured in.
-type sectorSize uint64
+// SectorSize is the logical sector size, in bytes, every LBA is measured in.
+type SectorSize uint64
 
-func (s sectorSize) valid() bool {
+func (s SectorSize) valid() bool {
 	return s >= 512 && s&(s-1) == 0
 }
 
-// entrySectors is how many sectors one partition entry array occupies.
-func (s sectorSize) entrySectors() (lba, bool) {
-	n, ok := ceilDiv(entryArrayBytes, uint64(s))
-	return lba(n), ok
+// sectorsFor is how many sectors hold n bytes, failing on a zero sector size.
+func (s SectorSize) sectorsFor(n byteCount) (LBA, bool) {
+	if s == 0 {
+		return 0, false
+	}
+	sectors := LBA(n / byteCount(s))
+	if n%byteCount(s) != 0 {
+		sectors++
+	}
+	return sectors, true
 }
 
 // alignedStart rounds firstUsable up to the 1 MiB partition alignment.
-func (s sectorSize) alignedStart(firstUsable lba) (lba, bool) {
-	alignLBAs, ok := ceilDiv(alignmentBytes, uint64(s))
+func (s SectorSize) alignedStart(firstUsable LBA) (LBA, bool) {
+	alignLBAs, ok := s.sectorsFor(alignmentBytes)
 	if !ok {
 		return 0, false
 	}
-	return firstUsable.alignUp(lba(alignLBAs))
+	return firstUsable.alignUp(alignLBAs)
+}
+
+// bytes is the size of n sectors, failing on overflow.
+func (s SectorSize) bytes(n LBA) (byteCount, bool) {
+	if s != 0 && uint64(n) > math.MaxUint64/uint64(s) {
+		return 0, false
+	}
+	return byteCount(n) * byteCount(s), true
 }
 
 // offset is the byte offset of at, failing when it is not a valid int64.
-func (s sectorSize) offset(at lba) (int64, bool) {
-	return mulInt64(uint64(at), uint64(s))
+func (s SectorSize) offset(at LBA) (int64, bool) {
+	b, ok := s.bytes(at)
+	if !ok || b > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(b), true
+}
+
+// byteCount is a size or offset in bytes, as opposed to sectors.
+type byteCount uint64
+
+// byteRange is the bytes [offset, offset+size).
+type byteRange struct {
+	offset, size byteCount
+}
+
+// within reports whether r lies within [0, limit] without overflowing.
+func (r byteRange) within(limit byteCount) bool {
+	return r.offset <= limit && r.size <= limit-r.offset
 }
 
 // disk is the target's size in logical sectors.
 type disk struct {
-	total  lba
-	sector sectorSize
+	total  LBA
+	sector SectorSize
 }
 
 // geometry is the LBA placement of the GPT metadata and the single partition.
 type geometry struct {
-	last, firstUsable, lastUsable, backupEntries, start lba
+	last, firstUsable, lastUsable, backupEntries, start LBA
 }
 
 // Build creates one EFI System Partition. random may be nil to use crypto/rand.
-func Build(totalLBAs, logicalSectorSize uint64, random io.Reader) (*Layout, error) {
-	g, err := disk{total: lba(totalLBAs), sector: sectorSize(logicalSectorSize)}.plan()
+func Build(total LBA, sector SectorSize, random io.Reader) (*Layout, error) {
+	g, err := disk{total: total, sector: sector}.plan()
 	if err != nil {
 		return nil, err
 	}
 	if random == nil {
 		random = rand.Reader
 	}
-	l := &Layout{LogicalSectorSize: logicalSectorSize, TotalLBAs: totalLBAs, FirstUsableLBA: uint64(g.firstUsable), LastUsableLBA: uint64(g.lastUsable), PartitionStartLBA: uint64(g.start), PartitionEndLBA: uint64(g.lastUsable), PrimaryEntriesLBA: 2, BackupEntriesLBA: uint64(g.backupEntries), entries: make([]byte, entryArrayBytes)}
+	l := &Layout{LogicalSectorSize: sector, TotalLBAs: total, FirstUsableLBA: g.firstUsable, LastUsableLBA: g.lastUsable, PartitionStartLBA: g.start, PartitionEndLBA: g.lastUsable, PrimaryEntriesLBA: 2, BackupEntriesLBA: g.backupEntries, entries: make([]byte, entryArrayBytes)}
 	if err := l.assignGUIDs(random); err != nil {
 		return nil, err
 	}
 	l.encodePartitionEntry()
 	entriesCRC := crc32.ChecksumIEEE(l.entries)
-	l.primaryHeader = l.header(headerFields{1, uint64(g.last), l.PrimaryEntriesLBA, entriesCRC})
-	l.backupHeader = l.header(headerFields{uint64(g.last), 1, l.BackupEntriesLBA, entriesCRC})
+	l.primaryHeader = l.header(headerFields{1, g.last, l.PrimaryEntriesLBA, entriesCRC})
+	l.backupHeader = l.header(headerFields{g.last, 1, l.BackupEntriesLBA, entriesCRC})
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
@@ -136,7 +167,7 @@ func (d disk) plan() (geometry, error) {
 	if _, ok := d.sector.offset(d.total); !ok {
 		return geometry{}, ErrInvalidLayout
 	}
-	entrySectors, ok := d.sector.entrySectors()
+	entrySectors, ok := d.sector.sectorsFor(entryArrayBytes)
 	if !ok || !d.metadataFits(entrySectors) {
 		return geometry{}, ErrInvalidLayout
 	}
@@ -153,7 +184,7 @@ func (d disk) plan() (geometry, error) {
 
 // metadataFits reports whether the protective MBR, both headers and both entry
 // arrays fit on the disk with at least one LBA left between the arrays.
-func (d disk) metadataFits(entrySectors lba) bool {
+func (d disk) metadataFits(entrySectors LBA) bool {
 	if d.total < 4 {
 		return false
 	}
@@ -175,8 +206,8 @@ func (l *Layout) encodePartitionEntry() {
 	e := l.entries[:EntrySize]
 	copy(e[0:16], EFITypeGUID.MarshalBinary())
 	copy(e[16:32], l.PartitionGUID.MarshalBinary())
-	binary.LittleEndian.PutUint64(e[32:40], l.PartitionStartLBA)
-	binary.LittleEndian.PutUint64(e[40:48], l.PartitionEndLBA)
+	binary.LittleEndian.PutUint64(e[32:40], uint64(l.PartitionStartLBA))
+	binary.LittleEndian.PutUint64(e[40:48], uint64(l.PartitionEndLBA))
 	for i, v := range utf16.Encode([]rune(espName)) {
 		binary.LittleEndian.PutUint16(e[56+i*2:], v)
 	}
@@ -194,12 +225,12 @@ func (l *Layout) header(f headerFields) headerSector {
 	copy(b, "EFI PART")
 	binary.LittleEndian.PutUint32(b[8:12], 0x00010000)
 	binary.LittleEndian.PutUint32(b[12:16], HeaderSize)
-	binary.LittleEndian.PutUint64(b[24:32], f.current)
-	binary.LittleEndian.PutUint64(b[32:40], f.alternate)
-	binary.LittleEndian.PutUint64(b[40:48], l.FirstUsableLBA)
-	binary.LittleEndian.PutUint64(b[48:56], l.LastUsableLBA)
+	binary.LittleEndian.PutUint64(b[24:32], uint64(f.current))
+	binary.LittleEndian.PutUint64(b[32:40], uint64(f.alternate))
+	binary.LittleEndian.PutUint64(b[40:48], uint64(l.FirstUsableLBA))
+	binary.LittleEndian.PutUint64(b[48:56], uint64(l.LastUsableLBA))
 	copy(b[56:72], l.DiskGUID.MarshalBinary())
-	binary.LittleEndian.PutUint64(b[72:80], f.entriesLBA)
+	binary.LittleEndian.PutUint64(b[72:80], uint64(f.entriesLBA))
 	binary.LittleEndian.PutUint32(b[80:84], EntryCount)
 	binary.LittleEndian.PutUint32(b[84:88], EntrySize)
 	binary.LittleEndian.PutUint32(b[88:92], f.entriesCRC)
@@ -223,13 +254,13 @@ func (l *Layout) validMetadataLBAs() bool {
 	if l.LogicalSectorSize < 512 || l.TotalLBAs < 2 {
 		return false
 	}
-	if uint64(len(l.entries)) != entryArrayBytes {
+	if byteCount(len(l.entries)) != entryArrayBytes {
 		return false
 	}
-	entrySectors, ok := sectorSize(l.LogicalSectorSize).entrySectors()
-	backupEntries := l.TotalLBAs - 1 - uint64(entrySectors)
-	want := [4]uint64{2, backupEntries, 2 + uint64(entrySectors), backupEntries - 1}
-	got := [4]uint64{l.PrimaryEntriesLBA, l.BackupEntriesLBA, l.FirstUsableLBA, l.LastUsableLBA}
+	entrySectors, ok := l.LogicalSectorSize.sectorsFor(entryArrayBytes)
+	backupEntries := l.TotalLBAs - 1 - entrySectors
+	want := [4]LBA{2, backupEntries, 2 + entrySectors, backupEntries - 1}
+	got := [4]LBA{l.PrimaryEntriesLBA, l.BackupEntriesLBA, l.FirstUsableLBA, l.LastUsableLBA}
 	return ok && got == want
 }
 func (l *Layout) validPartitionBounds() bool {
@@ -248,7 +279,7 @@ func (l *Layout) validHeaders() bool {
 // headerFields are the header values that differ between the primary and
 // backup copies, plus the CRC both share over the entry array.
 type headerFields struct {
-	current, alternate, entriesLBA uint64
+	current, alternate, entriesLBA LBA
 	entriesCRC                     uint32
 }
 
@@ -261,9 +292,9 @@ func (h headerSector) matches(want headerFields) bool {
 		return false
 	}
 	got := headerFields{
-		current:    binary.LittleEndian.Uint64(h[24:32]),
-		alternate:  binary.LittleEndian.Uint64(h[32:40]),
-		entriesLBA: binary.LittleEndian.Uint64(h[72:80]),
+		current:    LBA(binary.LittleEndian.Uint64(h[24:32])),
+		alternate:  LBA(binary.LittleEndian.Uint64(h[32:40])),
+		entriesLBA: LBA(binary.LittleEndian.Uint64(h[72:80])),
 		entriesCRC: binary.LittleEndian.Uint32(h[88:92]),
 	}
 	return got == want
@@ -297,9 +328,8 @@ func (l *Layout) WriteTo(w io.WriterAt) error {
 	binary.LittleEndian.PutUint32(p[12:16], uint32(n))
 	mbr[510] = 0x55
 	mbr[511] = 0xaa
-	sector := sectorSize(l.LogicalSectorSize)
-	for _, p := range []placement{{0, mbr}, {1, l.primaryHeader}, {lba(l.PrimaryEntriesLBA), l.entries}, {lba(l.BackupEntriesLBA), l.entries}, {lba(l.TotalLBAs - 1), l.backupHeader}} {
-		if err := p.write(w, sector); err != nil {
+	for _, p := range []placement{{0, mbr}, {1, l.primaryHeader}, {l.PrimaryEntriesLBA, l.entries}, {l.BackupEntriesLBA, l.entries}, {l.TotalLBAs - 1, l.backupHeader}} {
+		if err := p.write(w, l.LogicalSectorSize); err != nil {
 			return err
 		}
 	}
@@ -308,13 +338,13 @@ func (l *Layout) WriteTo(w io.WriterAt) error {
 
 // placement is data destined for the sectors starting at at.
 type placement struct {
-	at   lba
+	at   LBA
 	data []byte
 }
 
 // write stores p.data at its byte offset, continuing after short writes. An
 // offset that is not a valid int64 is ErrInvalidLayout.
-func (p placement) write(w io.WriterAt, s sectorSize) error {
+func (p placement) write(w io.WriterAt, s SectorSize) error {
 	off, ok := s.offset(p.at)
 	if !ok {
 		return ErrInvalidLayout
@@ -333,95 +363,62 @@ func (p placement) write(w io.WriterAt, s sectorSize) error {
 	}
 	return nil
 }
-func ceilDiv(a, b uint64) (uint64, bool) {
-	if b == 0 {
-		return 0, false
-	}
-	q := a / b
-	if a%b != 0 {
-		if q == math.MaxUint64 {
-			return 0, false
-		}
-		q++
-	}
-	return q, true
-}
-func mul(a, b uint64) (uint64, bool) {
-	if a != 0 && b > math.MaxUint64/a {
-		return 0, false
-	}
-	return a * b, true
-}
-
-// mulInt64 multiplies a and b, failing when the product is not a valid int64
-// byte offset.
-func mulInt64(a, b uint64) (int64, bool) {
-	p, ok := mul(a, b)
-	if !ok || p > math.MaxInt64 {
-		return 0, false
-	}
-	return int64(p), true
-}
-
-// rangeFits reports whether [off, off+n) lies within [0, limit] without
-// overflowing.
-func rangeFits(off, n, limit uint64) bool {
-	return off <= limit && n <= limit-off
-}
 
 // PartitionWriterAt translates partition-relative offsets and rejects an
 // invalid request in full before making any underlying write.
 type PartitionWriterAt struct {
-	w          io.WriterAt
-	base, size uint64
+	w    io.WriterAt
+	area byteRange
 }
 
-func NewPartitionWriterAt(w io.WriterAt, startLBA, endLBA, logicalSectorSize uint64) (*PartitionWriterAt, error) {
+func NewPartitionWriterAt(w io.WriterAt, start, end LBA, sector SectorSize) (*PartitionWriterAt, error) {
 	if w == nil {
 		return nil, ErrInvalidLayout
 	}
-	base, size, ok := partitionRange{start: lba(startLBA), end: lba(endLBA), sector: sectorSize(logicalSectorSize)}.extent()
+	area, ok := partitionRange{start: start, end: end, sector: sector}.extent()
 	if !ok {
 		return nil, ErrInvalidLayout
 	}
-	return &PartitionWriterAt{w, base, size}, nil
+	return &PartitionWriterAt{w: w, area: area}, nil
 }
 
 // partitionRange is an inclusive LBA range and the sector size it counts in.
 type partitionRange struct {
-	start, end lba
-	sector     sectorSize
+	start, end LBA
+	sector     SectorSize
 }
 
-// extent converts r to a byte base and size whose end is still addressable as
-// an int64 offset. The results are base, size, then ok.
-func (r partitionRange) extent() (uint64, uint64, bool) {
+// extent converts r to bytes, failing unless its end is still addressable as
+// an int64 offset.
+func (r partitionRange) extent() (byteRange, bool) {
 	if r.sector == 0 || r.start > r.end {
-		return 0, 0, false
+		return byteRange{}, false
 	}
 	span := r.end - r.start
 	if span == math.MaxUint64 {
-		return 0, 0, false
+		return byteRange{}, false
 	}
-	base, ok := mul(uint64(r.start), uint64(r.sector))
+	offset, ok := r.sector.bytes(r.start)
 	if !ok {
-		return 0, 0, false
+		return byteRange{}, false
 	}
-	size, ok := mul(uint64(span+1), uint64(r.sector))
+	size, ok := r.sector.bytes(span + 1)
 	if !ok {
-		return 0, 0, false
+		return byteRange{}, false
 	}
-	return base, size, rangeFits(base, size, math.MaxInt64)
+	area := byteRange{offset: offset, size: size}
+	return area, area.within(math.MaxInt64)
 }
 func (p *PartitionWriterAt) WriteAt(b []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, ErrInvalidLayout
 	}
-	u := uint64(off)
-	if !rangeFits(u, uint64(len(b)), p.size) || !rangeFits(u, p.base, math.MaxInt64) {
+	request := byteRange{offset: byteCount(off), size: byteCount(len(b))}
+	if !request.within(p.area.size) {
 		return 0, ErrInvalidLayout
 	}
-	return p.w.WriteAt(b, int64(p.base+u))
+	// extent bounded the whole partition to int64, so this cannot overflow.
+	return p.w.WriteAt(b, int64(p.area.offset+request.offset))
 }
 
 // Sync flushes the backing device when it supports syncing. This makes a

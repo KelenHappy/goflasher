@@ -106,7 +106,7 @@ type volumeLabel string
 func labelOf(raw string) volumeLabel { return volumeLabel(clean(raw)) }
 
 // words splits the label at the separators labels use between fields.
-func (l volumeLabel) words() []string { return tokens(string(l)) }
+func (l volumeLabel) words() wordList { return imageText(l).words() }
 
 // source is the view of an image the detectors need.
 type source interface {

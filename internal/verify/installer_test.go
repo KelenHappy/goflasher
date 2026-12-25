@@ -55,7 +55,7 @@ func newInstallerBuilder(t *testing.T) (installerDisk, *fat32.Builder) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	size := (layout.PartitionEndLBA - layout.PartitionStartLBA + 1) * 512
+	size := uint64(layout.PartitionEndLBA-layout.PartitionStartLBA+1) * 512
 	b, err := fat32.NewBuilder(context.Background(), partition, size, "GOFLASHER")
 	if err != nil {
 		t.Fatal(err)

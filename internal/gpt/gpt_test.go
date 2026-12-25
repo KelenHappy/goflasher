@@ -18,7 +18,7 @@ func TestGUIDOnDiskKnownVector(t *testing.T) {
 }
 
 func TestBuildAndWriteGPT(t *testing.T) {
-	const total = uint64(8192)
+	const total = 8192
 	l, err := Build(total, 512, bytes.NewReader([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31}))
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,10 @@ func TestLayoutUsesLogicalSectorLBAs(t *testing.T) {
 	}
 }
 func TestBuildRejectsBoundsAndOverflow(t *testing.T) {
-	for _, x := range []struct{ lba, sector uint64 }{{1, 512}, {math.MaxUint64, 4096}, {4096, 1000}} {
+	for _, x := range []struct {
+		lba    LBA
+		sector SectorSize
+	}{{1, 512}, {math.MaxUint64, 4096}, {4096, 1000}} {
 		if _, err := Build(x.lba, x.sector, bytes.NewReader(make([]byte, 32))); err == nil {
 			t.Fatalf("Build(%d,%d) succeeded", x.lba, x.sector)
 		}

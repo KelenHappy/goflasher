@@ -195,17 +195,27 @@ func (rl rule) apply(s string) string {
 func foldedPrefixLen(s, secret string) int {
 	n := 0
 	for len(secret) > 0 {
-		want, wantSize := utf8.DecodeRuneInString(secret)
-		got, gotSize := utf8.DecodeRuneInString(s[n:])
-		// Undecodable bytes, legal in Unix file names, all decode to the same
-		// rune, so those are compared as bytes.
-		if s[n:n+gotSize] != secret[:wantSize] && (want == utf8.RuneError || !sameFold(want, got)) {
+		_, wantSize := utf8.DecodeRuneInString(secret)
+		_, gotSize := utf8.DecodeRuneInString(s[n:])
+		if !sameEncodedFold(secret[:wantSize], s[n:n+gotSize]) {
 			return 0
 		}
 		secret = secret[wantSize:]
 		n += gotSize
 	}
 	return n
+}
+
+// sameEncodedFold is sameFold for two single runes in encoded form.
+// Undecodable bytes, legal in Unix file names, all decode to the same rune, so
+// those match only when the bytes are equal.
+func sameEncodedFold(a, b string) bool {
+	if a == b {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(a)
+	other, _ := utf8.DecodeRuneInString(b)
+	return r != utf8.RuneError && sameFold(r, other)
 }
 
 // sameFold reports whether a and b are the same letter in any case.

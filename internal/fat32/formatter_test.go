@@ -39,9 +39,9 @@ func TestFormatPartitionPreservesGPTMetadata(t *testing.T) {
 	f := newTempDisk(t, "gpt-disk", totalLBAs*sectorSize)
 	l := writeTestGPT(t, f, totalLBAs, sectorSize)
 	untouched := []*diskSnapshot{
-		{size: l.FirstUsableLBA * sectorSize,
+		{size: uint64(l.FirstUsableLBA) * sectorSize,
 			what: "protective MBR, primary GPT header, or primary entries"},
-		{off: l.BackupEntriesLBA * sectorSize, size: (totalLBAs - l.BackupEntriesLBA) * sectorSize,
+		{off: uint64(l.BackupEntriesLBA) * sectorSize, size: (totalLBAs - uint64(l.BackupEntriesLBA)) * sectorSize,
 			what: "backup GPT entries or header"},
 	}
 	for _, s := range untouched {
@@ -53,7 +53,7 @@ func TestFormatPartitionPreservesGPTMetadata(t *testing.T) {
 	for _, s := range untouched {
 		s.requireUnchanged(t, f)
 	}
-	if !isFAT32BootSector(readDiskRange(t, f, l.PartitionStartLBA*sectorSize, sectorSize)) {
+	if !isFAT32BootSector(readDiskRange(t, f, uint64(l.PartitionStartLBA)*sectorSize, sectorSize)) {
 		t.Fatal("ESP does not contain a FAT32 boot sector at its partition-relative offset zero")
 	}
 }
@@ -98,7 +98,7 @@ func newTempDisk(t *testing.T, pattern string, size uint64) *os.File {
 func writeTestGPT(t *testing.T, f *os.File, totalLBAs, sectorSize uint64) *gpt.Layout {
 	t.Helper()
 	random := append(bytes.Repeat([]byte{0x5a}, 16), bytes.Repeat([]byte{0xa5}, 16)...)
-	l, err := gpt.Build(totalLBAs, sectorSize, bytes.NewReader(random))
+	l, err := gpt.Build(gpt.LBA(totalLBAs), gpt.SectorSize(sectorSize), bytes.NewReader(random))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +111,11 @@ func writeTestGPT(t *testing.T, f *os.File, totalLBAs, sectorSize uint64) *gpt.L
 // formatTestPartition formats the ESP described by l through a partition-bounded writer.
 func formatTestPartition(t *testing.T, f *os.File, l *gpt.Layout, sectorSize uint64) {
 	t.Helper()
-	partition, err := gpt.NewPartitionWriterAt(f, l.PartitionStartLBA, l.PartitionEndLBA, sectorSize)
+	partition, err := gpt.NewPartitionWriterAt(f, l.PartitionStartLBA, l.PartitionEndLBA, l.LogicalSectorSize)
 	if err != nil {
 		t.Fatal(err)
 	}
-	partitionSize := (l.PartitionEndLBA - l.PartitionStartLBA + 1) * sectorSize
+	partitionSize := uint64(l.PartitionEndLBA-l.PartitionStartLBA+1) * sectorSize
 	if err = FormatPartition(context.Background(), Request{Device: partition, Size: partitionSize, Label: "GOFLASHER"}); err != nil {
 		t.Fatal(err)
 	}

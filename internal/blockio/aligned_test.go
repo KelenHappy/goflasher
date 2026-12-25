@@ -9,42 +9,69 @@ import (
 	"testing"
 )
 
+// geometry is a test device's size and logical sector size in bytes.
+type geometry struct {
+	size, sector int64
+}
+
+// span is the n bytes starting at off.
+type span struct {
+	off int64
+	n   int
+}
+
+func (s span) end() int64 { return s.off + int64(s.n) }
+
+// faultOffset is the device byte whose access fails, or noFault.
+type faultOffset int64
+
+const noFault faultOffset = -1
+
+// hits reports whether a request for s touches the faulty byte.
+func (f faultOffset) hits(s span) bool {
+	if f == noFault {
+		return false
+	}
+	return s.off <= int64(f) && int64(f) < s.end()
+}
+
 // strictDevice behaves like a Windows raw disk handle: any request whose
 // offset or length is not a whole number of sectors fails.
 type strictDevice struct {
 	data        []byte
 	sector      int64
 	maxRequest  int
-	failReadAt  int64
-	failWriteAt int64
+	failReadAt  faultOffset
+	failWriteAt faultOffset
 	truncateAt  int64
 }
 
 var errMisaligned = errors.New("misaligned request")
 
-func newStrictDevice(size, sector int64) *strictDevice {
-	return &strictDevice{data: make([]byte, size), sector: sector, failReadAt: -1, failWriteAt: -1, truncateAt: -1}
+func newStrictDevice(g geometry) *strictDevice {
+	return &strictDevice{data: make([]byte, g.size), sector: g.sector, failReadAt: noFault, failWriteAt: noFault, truncateAt: -1}
 }
 
-func (d *strictDevice) check(p []byte, off int64) error {
-	if off%d.sector != 0 || int64(len(p))%d.sector != 0 {
-		return fmt.Errorf("%w: off=%d len=%d", errMisaligned, off, len(p))
+func (d *strictDevice) check(s span) error {
+	if s.off%d.sector != 0 || int64(s.n)%d.sector != 0 {
+		return fmt.Errorf("%w: off=%d len=%d", errMisaligned, s.off, s.n)
 	}
-	if off < 0 || off+int64(len(p)) > int64(len(d.data)) {
-		return fmt.Errorf("request beyond device: off=%d len=%d", off, len(p))
+	if s.off < 0 || s.end() > int64(len(d.data)) {
+		return fmt.Errorf("request beyond device: off=%d len=%d", s.off, s.n)
 	}
-	d.maxRequest = max(d.maxRequest, len(p))
+	d.maxRequest = max(d.maxRequest, s.n)
 	return nil
 }
 
 func (d *strictDevice) ReadAt(p []byte, off int64) (int, error) {
-	if err := d.check(p, off); err != nil {
+	request := span{off: off, n: len(p)}
+	if err := d.check(request); err != nil {
 		return 0, err
 	}
-	if covers(d.failReadAt, p, off) {
+	if d.failReadAt.hits(request) {
 		return 0, errors.New("injected read failure")
 	}
-	if d.truncateAt >= 0 && off+int64(len(p)) > d.truncateAt {
+	if d.truncateAt >= 0 && request.end() > d.truncateAt {
 		n := copy(p, d.data[off:max(off, d.truncateAt)])
 		return n, io.EOF
 	}
@@ -52,43 +79,39 @@ func (d *strictDevice) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (d *strictDevice) WriteAt(p []byte, off int64) (int, error) {
-	if err := d.check(p, off); err != nil {
+	request := span{off: off, n: len(p)}
+	if err := d.check(request); err != nil {
 		return 0, err
 	}
-	if covers(d.failWriteAt, p, off) {
+	if d.failWriteAt.hits(request) {
 		return 0, errors.New("injected write failure")
 	}
 	return copy(d.data[off:], p), nil
 }
 
-// covers reports whether a request for p at off includes the byte at. A
-// negative at, meaning no injected failure, never matches.
-func covers(at int64, p []byte, off int64) bool {
-	if at < 0 {
-		return false
-	}
-	return off <= at && at < off+int64(len(p))
-}
-
-func newTestAligned(t *testing.T, size, sector int64) (*Aligned, *strictDevice) {
+func newTestAligned(t *testing.T, g geometry) (*Aligned, *strictDevice) {
 	t.Helper()
-	dev := newStrictDevice(size, sector)
-	a, err := NewAligned(dev, uint32(sector), uint64(size))
+	dev := newStrictDevice(g)
+	a, err := NewAligned(dev, uint32(g.sector), uint64(g.size))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return a, dev
 }
 
-func fill(p []byte, seed byte) []byte {
+// seed selects one of the recognizable byte patterns tests write.
+type seed byte
+
+// fill overwrites p with the pattern and returns it.
+func (s seed) fill(p []byte) []byte {
 	for i := range p {
-		p[i] = seed + byte(i*7)
+		p[i] = byte(s) + byte(i*7)
 	}
 	return p
 }
 
 func TestNewAlignedRejectsInvalidGeometry(t *testing.T) {
-	dev := newStrictDevice(4096, 512)
+	dev := newStrictDevice(geometry{size: 4096, sector: 512})
 	tests := []struct {
 		name   string
 		dev    Device
@@ -114,10 +137,10 @@ func TestNewAlignedRejectsInvalidGeometry(t *testing.T) {
 }
 
 func TestUnalignedWritePreservesNeighbouringBytes(t *testing.T) {
-	a, dev := newTestAligned(t, 8*512, 512)
-	fill(dev.data, 1)
+	a, dev := newTestAligned(t, geometry{size: 8 * 512, sector: 512})
+	seed(1).fill(dev.data)
 	want := append([]byte(nil), dev.data...)
-	payload := fill(make([]byte, 1000), 90)
+	payload := seed(90).fill(make([]byte, 1000))
 	const off = 300
 	copy(want[off:], payload)
 
@@ -131,8 +154,8 @@ func TestUnalignedWritePreservesNeighbouringBytes(t *testing.T) {
 }
 
 func TestWriteWithinOneSector(t *testing.T) {
-	a, dev := newTestAligned(t, 4*512, 512)
-	fill(dev.data, 3)
+	a, dev := newTestAligned(t, geometry{size: 4 * 512, sector: 512})
+	seed(3).fill(dev.data)
 	want := append([]byte(nil), dev.data...)
 	copy(want[515:], []byte("abc"))
 	if n, err := a.WriteAt([]byte("abc"), 515); err != nil || n != 3 {
@@ -144,9 +167,9 @@ func TestWriteWithinOneSector(t *testing.T) {
 }
 
 func TestAlignedWriteSkipsReadModifyWrite(t *testing.T) {
-	a, dev := newTestAligned(t, 8*512, 512)
+	a, dev := newTestAligned(t, geometry{size: 8 * 512, sector: 512})
 	dev.failReadAt = 0 // any read of the first sectors would fail
-	payload := fill(make([]byte, 1024), 5)
+	payload := seed(5).fill(make([]byte, 1024))
 	if n, err := a.WriteAt(payload, 0); err != nil || n != len(payload) {
 		t.Fatalf("WriteAt = %d, %v", n, err)
 	}
@@ -156,8 +179,8 @@ func TestAlignedWriteSkipsReadModifyWrite(t *testing.T) {
 }
 
 func TestUnalignedReadReturnsExactRange(t *testing.T) {
-	a, dev := newTestAligned(t, 16*512, 512)
-	fill(dev.data, 7)
+	a, dev := newTestAligned(t, geometry{size: 16 * 512, sector: 512})
+	seed(7).fill(dev.data)
 	got := make([]byte, 1777)
 	if n, err := a.ReadAt(got, 333); err != nil || n != len(got) {
 		t.Fatalf("ReadAt = %d, %v", n, err)
@@ -168,8 +191,8 @@ func TestUnalignedReadReturnsExactRange(t *testing.T) {
 }
 
 func TestReadAtEndReportsEOF(t *testing.T) {
-	a, dev := newTestAligned(t, 4*512, 512)
-	fill(dev.data, 9)
+	a, dev := newTestAligned(t, geometry{size: 4 * 512, sector: 512})
+	seed(9).fill(dev.data)
 	got := make([]byte, 100)
 	n, err := a.ReadAt(got, 2000)
 	if n != 48 || !errors.Is(err, io.EOF) {
@@ -187,13 +210,10 @@ func TestReadAtEndReportsEOF(t *testing.T) {
 }
 
 func TestWriteOutOfRangeIsRejectedBeforeWriting(t *testing.T) {
-	a, dev := newTestAligned(t, 4*512, 512)
+	a, dev := newTestAligned(t, geometry{size: 4 * 512, sector: 512})
 	before := append([]byte(nil), dev.data...)
-	for _, tt := range []struct {
-		off int64
-		n   int
-	}{{-1, 1}, {2047, 2}, {2049, 0}, {0, 2049}} {
-		if n, err := a.WriteAt(fill(make([]byte, tt.n), 1), tt.off); n != 0 || !errors.Is(err, ErrOutOfRange) {
+	for _, tt := range []span{{-1, 1}, {2047, 2}, {2049, 0}, {0, 2049}} {
+		if n, err := a.WriteAt(seed(1).fill(make([]byte, tt.n)), tt.off); n != 0 || !errors.Is(err, ErrOutOfRange) {
 			t.Fatalf("WriteAt(len=%d, off=%d) = %d, %v", tt.n, tt.off, n, err)
 		}
 	}
@@ -206,7 +226,7 @@ func TestWriteOutOfRangeIsRejectedBeforeWriting(t *testing.T) {
 }
 
 func TestDeviceErrorsPropagate(t *testing.T) {
-	a, dev := newTestAligned(t, 8*512, 512)
+	a, dev := newTestAligned(t, geometry{size: 8 * 512, sector: 512})
 	dev.failReadAt = 1024
 	if _, err := a.WriteAt([]byte{1}, 1030); err == nil {
 		t.Fatal("read-modify-write ignored a read failure")
@@ -220,7 +240,7 @@ func TestDeviceErrorsPropagate(t *testing.T) {
 
 	// The head patch (24 bytes) and one whole sector succeed; the tail patch
 	// fails, so exactly the committed prefix is reported.
-	dev.failReadAt = -1
+	dev.failReadAt = noFault
 	dev.failWriteAt = 2048
 	n, err := a.WriteAt(make([]byte, 1500), 1000)
 	if err == nil || n != 24+1024 {
@@ -229,7 +249,7 @@ func TestDeviceErrorsPropagate(t *testing.T) {
 }
 
 func TestShortDeviceReadIsAnError(t *testing.T) {
-	a, dev := newTestAligned(t, 8*512, 512)
+	a, dev := newTestAligned(t, geometry{size: 8 * 512, sector: 512})
 	dev.truncateAt = 1536
 	if _, err := a.ReadAt(make([]byte, 100), 1500); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("error = %v, want ErrUnexpectedEOF", err)
@@ -241,8 +261,8 @@ func TestShortDeviceReadIsAnError(t *testing.T) {
 
 func TestDeviceRequestsAreBounded(t *testing.T) {
 	const size = 4*maxTransfer + 4096
-	a, dev := newTestAligned(t, size, 4096)
-	payload := fill(make([]byte, 3*maxTransfer+100), 11)
+	a, dev := newTestAligned(t, geometry{size: size, sector: 4096})
+	payload := seed(11).fill(make([]byte, 3*maxTransfer+100))
 	if _, err := a.WriteAt(payload, 4096+17); err != nil {
 		t.Fatal(err)
 	}
@@ -266,26 +286,33 @@ func TestDeviceRequestsAreBounded(t *testing.T) {
 // plain byte slice and requires identical observable behaviour.
 func TestMatchesByteModel(t *testing.T) {
 	for _, sector := range []int64{512, 4096} {
-		t.Run(fmt.Sprint(sector), func(t *testing.T) { checkAgainstByteModel(t, sector) })
+		g := geometry{size: 64 * 4096, sector: sector}
+		t.Run(fmt.Sprint(sector), func(t *testing.T) { checkAgainstByteModel(t, g) })
 	}
 }
 
-func checkAgainstByteModel(t *testing.T, sector int64) {
-	const size = 64 * 4096
-	a, dev := newTestAligned(t, size, sector)
-	m := byteModel{t: t, a: a, model: make([]byte, size), rng: rand.New(rand.NewSource(sector))}
+func checkAgainstByteModel(t *testing.T, g geometry) {
+	a, dev := newTestAligned(t, g)
+	m := byteModel{t: t, a: a, model: make([]byte, g.size), rng: rand.New(rand.NewSource(g.sector))}
 	for i := range 2000 {
-		off := m.rng.Int63n(size)
-		n := m.rng.Intn(int(min(size-off, 3*sector+1))) + 1
+		off := m.rng.Int63n(g.size)
+		n := m.rng.Intn(int(min(g.size-off, 3*g.sector+1))) + 1
+		op := operation{index: i, span: span{off: off, n: n}}
 		if m.rng.Intn(2) == 0 {
-			m.write(i, off, n)
+			m.write(op)
 		} else {
-			m.read(i, off, n)
+			m.read(op)
 		}
 	}
 	if !bytes.Equal(dev.data, m.model) {
 		t.Fatal("final device contents differ from model")
 	}
+}
+
+// operation is one step of the replay, numbered for failure messages.
+type operation struct {
+	index int
+	span
 }
 
 // byteModel applies each operation to an Aligned device and to a plain byte
@@ -297,23 +324,23 @@ type byteModel struct {
 	rng   *rand.Rand
 }
 
-func (m *byteModel) write(op int, off int64, n int) {
+func (m *byteModel) write(op operation) {
 	m.t.Helper()
-	p := make([]byte, n)
+	p := make([]byte, op.n)
 	m.rng.Read(p)
-	if w, err := m.a.WriteAt(p, off); err != nil || w != n {
-		m.t.Fatalf("op %d WriteAt(%d, %d) = %d, %v", op, n, off, w, err)
+	if w, err := m.a.WriteAt(p, op.off); err != nil || w != op.n {
+		m.t.Fatalf("op %d WriteAt(%d, %d) = %d, %v", op.index, op.n, op.off, w, err)
 	}
-	copy(m.model[off:], p)
+	copy(m.model[op.off:], p)
 }
 
-func (m *byteModel) read(op int, off int64, n int) {
+func (m *byteModel) read(op operation) {
 	m.t.Helper()
-	got := make([]byte, n)
-	if r, err := m.a.ReadAt(got, off); err != nil || r != n {
-		m.t.Fatalf("op %d ReadAt(%d, %d) = %d, %v", op, n, off, r, err)
+	got := make([]byte, op.n)
+	if r, err := m.a.ReadAt(got, op.off); err != nil || r != op.n {
+		m.t.Fatalf("op %d ReadAt(%d, %d) = %d, %v", op.index, op.n, op.off, r, err)
 	}
-	if !bytes.Equal(got, m.model[off:off+int64(n)]) {
-		m.t.Fatalf("op %d read mismatch at %d", op, off)
+	if !bytes.Equal(got, m.model[op.off:op.end()]) {
+		m.t.Fatalf("op %d read mismatch at %d", op.index, op.off)
 	}
 }

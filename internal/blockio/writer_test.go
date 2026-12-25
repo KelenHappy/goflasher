@@ -9,25 +9,24 @@ import (
 
 func TestWriterStreamsArbitraryChunksWithAlignedRequests(t *testing.T) {
 	const size = 64 << 10
-	a, dev := newTestAligned(t, size, 512)
-	fill(dev.data, 200)
+	a, dev := newTestAligned(t, geometry{size: size, sector: 512})
+	seed(200).fill(dev.data)
 	original := append([]byte(nil), dev.data...)
 	payload := make([]byte, 20000+123) // not a multiple of the sector size
 	rand.New(rand.NewSource(2)).Read(payload)
 
 	w := NewWriter(a)
 	writeInRandomChunks(t, w, payload, rand.New(rand.NewSource(3)))
-	requireUnchangedFrom(t, dev.data, original, len(payload), "bytes past the stream changed before Flush")
+	untouched := original[len(payload):]
+	requireBytes(t, dev.data[len(payload):], untouched, "bytes past the stream changed before Flush")
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Flush(); err != nil {
 		t.Fatalf("second Flush: %v", err)
 	}
-	if !bytes.Equal(dev.data[:len(payload)], payload) {
-		t.Fatal("streamed bytes differ")
-	}
-	requireUnchangedFrom(t, dev.data, original, len(payload), "Flush overwrote bytes after the stream")
+	requireBytes(t, dev.data[:len(payload)], payload, "streamed bytes differ")
+	requireBytes(t, dev.data[len(payload):], untouched, "Flush overwrote bytes after the stream")
 }
 
 // writeInRandomChunks feeds payload to w in chunks of 1 to 1500 bytes.
@@ -42,17 +41,16 @@ func writeInRandomChunks(t *testing.T, w *Writer, payload []byte, rng *rand.Rand
 	}
 }
 
-// requireUnchangedFrom fails with message unless data still equals original
-// from offset from onwards.
-func requireUnchangedFrom(t *testing.T, data, original []byte, from int, message string) {
+// requireBytes fails with message unless got equals want.
+func requireBytes(t *testing.T, got, want []byte, message string) {
 	t.Helper()
-	if !bytes.Equal(data[from:], original[from:]) {
+	if !bytes.Equal(got, want) {
 		t.Fatal(message)
 	}
 }
 
 func TestWriterFailureIsSticky(t *testing.T) {
-	a, dev := newTestAligned(t, 8*512, 512)
+	a, dev := newTestAligned(t, geometry{size: 8 * 512, sector: 512})
 	dev.failWriteAt = 1024
 	w := NewWriter(a)
 	if _, err := w.Write(make([]byte, 2048)); err == nil {
@@ -67,7 +65,7 @@ func TestWriterFailureIsSticky(t *testing.T) {
 }
 
 func TestWriterRejectsStreamPastDeviceEnd(t *testing.T) {
-	a, _ := newTestAligned(t, 4*512, 512)
+	a, _ := newTestAligned(t, geometry{size: 4 * 512, sector: 512})
 	w := NewWriter(a)
 	if _, err := w.Write(make([]byte, 2048)); err != nil {
 		t.Fatal(err)

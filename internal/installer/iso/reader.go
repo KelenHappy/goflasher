@@ -198,34 +198,53 @@ type fileExtents struct {
 	extents []Extent
 }
 
-func (f fileExtents) ReadAt(p []byte, off int64) (n int, err error) {
+func (f fileExtents) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, invalid("negative file offset")
 	}
-	pos := uint64(off)
-	for _, x := range f.extents {
-		if len(p) == 0 {
-			return n, nil
+	n := 0
+	extents, skip := f.seek(uint64(off))
+	for _, x := range extents {
+		if n == len(p) {
+			break
 		}
-		if pos >= x.Length {
-			pos -= x.Length
-			continue
-		}
-		chunk := min(uint64(len(p)), x.Length-pos)
-		m, err := f.source.ReadAt(p[:chunk], int64(x.Offset+pos))
-		n, p = n+m, p[m:]
-		if uint64(m) < chunk {
-			if err == nil {
-				err = io.ErrUnexpectedEOF
-			}
+		m, err := f.readExtent(p[n:], Extent{Offset: x.Offset + skip, Length: x.Length - skip})
+		n += m
+		if err != nil {
 			return n, err
 		}
-		pos = 0
+		skip = 0
 	}
-	if len(p) != 0 {
+	if n < len(p) {
 		return n, io.EOF
 	}
 	return n, nil
+}
+
+// seek returns the extents from the one holding file offset pos onwards, and
+// how far into the first of them pos lies.
+func (f fileExtents) seek(pos uint64) (extents []Extent, skip uint64) {
+	for i, x := range f.extents {
+		if pos < x.Length {
+			return f.extents[i:], pos
+		}
+		pos -= x.Length
+	}
+	return nil, 0
+}
+
+// readExtent fills p from the start of x, stopping where either ends. A short
+// read is always an error; one that fills its part of p never is.
+func (f fileExtents) readExtent(p []byte, x Extent) (int, error) {
+	p = p[:min(uint64(len(p)), x.Length)]
+	n, err := f.source.ReadAt(p, int64(x.Offset))
+	if n == len(p) {
+		return n, nil
+	}
+	if err == nil {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 func (r *Reader) bytes(x Extent) ([]byte, error) {

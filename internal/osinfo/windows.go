@@ -312,8 +312,9 @@ func isBuildFlavor(part string) bool {
 // labelLanguage turns a label part such as ZH-TW into zh-TW, and anything that
 // is not a language-region pair into "".
 func labelLanguage(part string) string {
-	language, region, ok := strings.Cut(part, "-")
-	if !ok || !isLetterPair(language) || !isLetterPair(region) {
+	// Without a "-" the region is empty, which is not a letter pair either.
+	language, region, _ := strings.Cut(part, "-")
+	if !isLetterPair(language) || !isLetterPair(region) {
 		return ""
 	}
 	return strings.ToLower(language) + "-" + region

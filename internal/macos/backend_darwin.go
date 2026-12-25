@@ -386,41 +386,65 @@ func formatLabel(label string) (string, error) {
 	return label, nil
 }
 
+// prepareFormat unmounts the selected disk and opens it for formatting. The
+// caller closes the returned target.
 func (b *backend) prepareFormat(ctx context.Context, selected device.Device) (disk.Disk, formatTarget, error) {
-	d, err := b.diskSnapshot(ctx, selected)
+	d, err := b.unmountForFormat(ctx, selected)
 	if err != nil {
 		return disk.Disk{}, nil, err
 	}
-	if err := b.manager.Unmount(ctx, d); err != nil {
-		return disk.Disk{}, nil, err
-	}
-	d, err = b.diskSnapshot(ctx, selected)
+	target, err := b.openFormatTarget(ctx, d)
 	if err != nil {
-		return disk.Disk{}, nil, err
-	}
-	if d.Mounted {
-		return disk.Disk{}, nil, ErrUnmountFailed
-	}
-	opener := b.openFormat
-	if opener == nil {
-		opener = func(path string) (formatTarget, error) {
-			return openLocked(path, os.O_RDWR|syscall.O_CLOEXEC|exclusiveLockFlags)
-		}
-	}
-	target, err := opener(d.Device)
-	if err != nil {
-		return disk.Disk{}, nil, fmt.Errorf("format FAT32: %w", err)
-	}
-	if err := b.validateOpenedDisk(ctx, d, target.Fd()); err != nil {
-		_ = target.Close()
-		return disk.Disk{}, nil, fmt.Errorf("format FAT32: %w", err)
-	}
-	if err := b.requireLayoutSector(target.Fd()); err != nil {
-		_ = target.Close()
 		return disk.Disk{}, nil, fmt.Errorf("format FAT32: %w", err)
 	}
 	return d, target, nil
 }
+
+// unmountForFormat unmounts the selected disk and returns a snapshot taken
+// afterwards, so the open that follows is authorized against current state.
+func (b *backend) unmountForFormat(ctx context.Context, selected device.Device) (disk.Disk, error) {
+	if err := b.Unmount(ctx, selected); err != nil {
+		return disk.Disk{}, err
+	}
+	d, err := b.diskSnapshot(ctx, selected)
+	if err != nil {
+		return disk.Disk{}, err
+	}
+	if d.Mounted {
+		return disk.Disk{}, ErrUnmountFailed
+	}
+	return d, nil
+}
+
+// openFormatTarget opens d exclusively and closes it again unless the opened
+// descriptor is still the authorized disk with a supported sector size.
+func (b *backend) openFormatTarget(ctx context.Context, d disk.Disk) (formatTarget, error) {
+	opener := b.openFormat
+	if opener == nil {
+		opener = openLockedFormat
+	}
+	target, err := opener(d.Device)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.validateFormatTarget(ctx, d, target.Fd()); err != nil {
+		_ = target.Close()
+		return nil, err
+	}
+	return target, nil
+}
+
+func openLockedFormat(path string) (formatTarget, error) {
+	return openLocked(path, os.O_RDWR|syscall.O_CLOEXEC|exclusiveLockFlags)
+}
+
+func (b *backend) validateFormatTarget(ctx context.Context, d disk.Disk, fd uintptr) error {
+	if err := b.validateOpenedDisk(ctx, d, fd); err != nil {
+		return err
+	}
+	return b.requireLayoutSector(fd)
+}
+
 func wholeDiskNumber(identifier string) (uint32, bool) {
 	digits := strings.TrimPrefix(identifier, "disk")
 	if digits == identifier || digits == "" {

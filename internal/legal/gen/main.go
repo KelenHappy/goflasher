@@ -193,7 +193,7 @@ func licenseFiles(dir string) ([]string, error) {
 			return err
 		case entry.IsDir() && uncompiledDirs[entry.Name()]:
 			return fs.SkipDir
-		case entry.Type().IsRegular() && licenseNamePattern.MatchString(entry.Name()) && filepath.Ext(path) != ".go":
+		case isLicenseFile(entry):
 			files = append(files, path)
 		}
 		return nil
@@ -205,6 +205,16 @@ func licenseFiles(dir string) ([]string, error) {
 		return files[i] < files[j]
 	})
 	return files, err
+}
+
+func isLicenseFile(entry fs.DirEntry) bool {
+	return entry.Type().IsRegular() && isLicenseName(entry.Name())
+}
+
+// isLicenseName reports a license file name. Go sources can match the pattern
+// too, as LICENSE.go would, but are code rather than license text.
+func isLicenseName(name string) bool {
+	return licenseNamePattern.MatchString(name) && filepath.Ext(name) != ".go"
 }
 
 // stageGoLicense copies the Go project's license, which covers the runtime

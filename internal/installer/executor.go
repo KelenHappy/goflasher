@@ -137,17 +137,19 @@ func (r *execution) hasValidInput() bool {
 func (r *execution) createFilesystem() error {
 	plan := r.plan
 	totalLBAs := (plan.esp.StartOffset + plan.esp.Size + 33*logicalSectorSize) / logicalSectorSize
-	layout, err := gpt.Build(totalLBAs, logicalSectorSize, nil)
+	layout, err := gpt.Build(gpt.LBA(totalLBAs), gpt.SectorSize(logicalSectorSize), nil)
 	if err != nil {
 		return err
 	}
-	if layout.PartitionStartLBA*logicalSectorSize != plan.esp.StartOffset || (layout.PartitionEndLBA-layout.PartitionStartLBA+1)*logicalSectorSize != plan.esp.Size {
+	start := uint64(layout.PartitionStartLBA) * logicalSectorSize
+	size := uint64(layout.PartitionEndLBA-layout.PartitionStartLBA+1) * logicalSectorSize
+	if start != plan.esp.StartOffset || size != plan.esp.Size {
 		return errors.New("GPT layout differs from preflight")
 	}
 	if err := layout.WriteTo(r.target); err != nil {
 		return err
 	}
-	esp, err := gpt.NewPartitionWriterAt(r.target, layout.PartitionStartLBA, layout.PartitionEndLBA, logicalSectorSize)
+	esp, err := gpt.NewPartitionWriterAt(r.target, layout.PartitionStartLBA, layout.PartitionEndLBA, layout.LogicalSectorSize)
 	if err != nil {
 		return err
 	}
