@@ -70,7 +70,7 @@ type History struct {
 // reach an exported file.
 func NewHistory(limit int, homeDir string) *History {
 	r := &redactor{}
-	r.add(rule{secret: homeDir, replacement: homeReplacement})
+	r.add(rule{secret: secret(homeDir), replacement: homeReplacement})
 	lines := &lineBuffer{limit: limit}
 	handler := slog.NewTextHandler(lines, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: r.attr})
 	return &History{handler: handler, lines: lines, redactor: r}
@@ -86,7 +86,7 @@ func (h *History) RedactDir(dir string) {
 	if clean := filepath.Clean(dir); dir == "" || filepath.Dir(clean) == clean {
 		return
 	}
-	h.redactor.add(rule{secret: dir, replacement: dirReplacement})
+	h.redactor.add(rule{secret: secret(dir), replacement: dirReplacement})
 }
 
 // lineBuffer receives exactly one Write per record from slog.TextHandler.
@@ -120,8 +120,11 @@ type redactor struct {
 	rules []rule // longest secret first, so a folder inside home hides fully
 }
 
-// rule replaces one secret, such as a personal path, with a placeholder.
-type rule struct{ secret, replacement string }
+// rule replaces one secret with a placeholder.
+type rule struct {
+	secret      secret
+	replacement string
+}
 
 // add records next, once in each slash direction.
 func (r *redactor) add(next rule) {
@@ -130,8 +133,8 @@ func (r *redactor) add(next rule) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, s := range []string{next.secret, strings.ReplaceAll(next.secret, `\`, "/"), strings.ReplaceAll(next.secret, "/", `\`)} {
-		if !slices.ContainsFunc(r.rules, func(existing rule) bool { return strings.EqualFold(existing.secret, s) }) {
+	for _, s := range next.secret.slashVariants() {
+		if !slices.ContainsFunc(r.rules, func(existing rule) bool { return existing.secret.equalFold(s) }) {
 			r.rules = append(r.rules, rule{secret: s, replacement: next.replacement})
 		}
 	}
@@ -173,7 +176,7 @@ func (rl rule) apply(s string) string {
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(s); {
-		if n := foldedPrefixLen(s[i:], rl.secret); n > 0 {
+		if n := rl.secret.prefixLen(s[i:]); n > 0 {
 			b.WriteString(s[last:i])
 			b.WriteString(rl.replacement)
 			i += n
@@ -190,32 +193,48 @@ func (rl rule) apply(s string) string {
 	return b.String()
 }
 
-// foldedPrefixLen returns the length of the prefix of s that equals secret
+// secret is text that must not reach an exported log, such as a personal path.
+type secret string
+
+// slashVariants returns the secret as given and in each slash direction.
+func (sec secret) slashVariants() []secret {
+	s := string(sec)
+	return []secret{sec, secret(strings.ReplaceAll(s, `\`, "/")), secret(strings.ReplaceAll(s, "/", `\`))}
+}
+
+func (sec secret) equalFold(other secret) bool {
+	return strings.EqualFold(string(sec), string(other))
+}
+
+// prefixLen returns the length of the prefix of s that equals the secret
 // without regard to case, or 0 when s does not start with it.
-func foldedPrefixLen(s, secret string) int {
+func (sec secret) prefixLen(s string) int {
 	n := 0
-	for len(secret) > 0 {
-		_, wantSize := utf8.DecodeRuneInString(secret)
+	for rest := string(sec); rest != ""; {
+		_, wantSize := utf8.DecodeRuneInString(rest)
 		_, gotSize := utf8.DecodeRuneInString(s[n:])
-		if !sameEncodedFold(secret[:wantSize], s[n:n+gotSize]) {
+		if !encodedRune(rest[:wantSize]).equalFold(encodedRune(s[n : n+gotSize])) {
 			return 0
 		}
-		secret = secret[wantSize:]
+		rest = rest[wantSize:]
 		n += gotSize
 	}
 	return n
 }
 
-// sameEncodedFold is sameFold for two single runes in encoded form.
-// Undecodable bytes, legal in Unix file names, all decode to the same rune, so
-// those match only when the bytes are equal.
-func sameEncodedFold(a, b string) bool {
-	if a == b {
+// encodedRune is a single rune in encoded form, or one undecodable byte, which
+// is legal in Unix file names.
+type encodedRune string
+
+// equalFold is sameFold for encoded runes. Undecodable bytes all decode to the
+// same rune, so those match only when the bytes are equal.
+func (e encodedRune) equalFold(other encodedRune) bool {
+	if e == other {
 		return true
 	}
-	r, _ := utf8.DecodeRuneInString(a)
-	other, _ := utf8.DecodeRuneInString(b)
-	return r != utf8.RuneError && sameFold(r, other)
+	a, _ := utf8.DecodeRuneInString(string(e))
+	b, _ := utf8.DecodeRuneInString(string(other))
+	return a != utf8.RuneError && sameFold(a, b)
 }
 
 // sameFold reports whether a and b are the same letter in any case.
