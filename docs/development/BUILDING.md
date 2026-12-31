@@ -56,6 +56,7 @@ packaging/dev/dev.sh                          # check, race, gui, and both build
 packaging/dev/dev.sh gui                      # only the GUI tests
 packaging/dev/dev.sh build-windows            # writes dist/GoFlasher.exe
 packaging/dev/dev.sh run go test ./internal/image
+packaging/dev/dev.sh release                  # rehearse CI and release before a push
 packaging/dev/dev.sh shell
 ```
 
@@ -63,6 +64,13 @@ In PowerShell use `.\packaging\dev\dev.ps1` with the same arguments. Containers 
 without `--privileged` and without any device, so they cannot write to USB media.
 The executables are unsigned and do not link wimlib, so they cannot build Windows
 installer media; release artifacts still come from the release workflow.
+
+`release` runs the steps of the CI quality job, the Linux release job, and the
+Windows packaging and verification, read from the workflow files by
+`packaging/dev/runworkflow`, on a copy of the source. It also cross-builds the
+Windows GUI with wimlib and compiles the Windows and macOS tests. It cannot cover
+Git Bash itself, `mt.exe`, signing, the approved Windows `libwim.a`, running tests
+on Windows or macOS, the macOS GUI, or the DMG.
 
 ## Native API and command dependencies
 

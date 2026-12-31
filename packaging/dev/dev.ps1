@@ -1,5 +1,5 @@
 # Windows PowerShell counterpart of dev.sh; see that file for usage.
-#   .\packaging\dev\dev.ps1 [check|test|race|gui|build-linux|build-windows|all]
+#   .\packaging\dev\dev.ps1 [check|test|race|gui|build-linux|build-windows|all|release]
 #   .\packaging\dev\dev.ps1 run COMMAND [ARG...]
 #   .\packaging\dev\dev.ps1 shell
 $ErrorActionPreference = 'Stop'

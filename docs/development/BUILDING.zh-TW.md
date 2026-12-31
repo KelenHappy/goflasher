@@ -40,12 +40,18 @@ podman machine start                                   # 僅Windows/macOS，每�
 .\packaging\dev\dev.ps1 gui                            # 只跑GUI測試
 .\packaging\dev\dev.ps1 build-windows                  # 產生dist\GoFlasher.exe
 .\packaging\dev\dev.ps1 run go test ./internal/image    # 任意command
+.\packaging\dev\dev.ps1 release                        # push前預演CI與release
 .\packaging\dev\dev.ps1 shell
 ```
 
 Linux、macOS或Git Bash請改用`packaging/dev/dev.sh`，參數相同。Container不使用
 `--privileged`也不掛入任何裝置，不能用來寫入USB。產出的執行檔未簽章且未連結wimlib
 （無法建立Windows安裝媒體），僅供開發；正式artifact仍由release workflow產生。
+
+`release`在原始碼的副本上執行CI quality job、Linux release job，以及Windows打包與驗證
+步驟；指令由`packaging/dev/runworkflow`直接讀自workflow檔。另外會cross-compile連結
+wimlib的Windows GUI，並編譯Windows與macOS測試。無法涵蓋：Git Bash本身、`mt.exe`、簽章、
+核准的Windows `libwim.a`、在Windows/macOS上執行測試、macOS GUI與DMG。
 
 ## Native API與command dependency
 

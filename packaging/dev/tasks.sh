@@ -50,7 +50,8 @@ for task in "${@:-all}"; do
     gui) gui_tests ;;
     build-linux) build_linux ;;
     build-windows) build_windows ;;
+    release) packaging/dev/release.sh ;;
     all) check; race_tests; gui_tests; build_linux; build_windows ;;
-    *) echo "unknown task: $task (check, test, race, gui, build-linux, build-windows, all)" >&2; exit 64 ;;
+    *) echo "unknown task: $task (check, test, race, gui, build-linux, build-windows, all, release)" >&2; exit 64 ;;
   esac
 done

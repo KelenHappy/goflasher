@@ -2,8 +2,11 @@
 # release jobs use, plus MinGW-w64 to cross-compile the Windows GUI. Source is
 # bind-mounted by dev.sh/dev.ps1 rather than copied, so only a new Go version
 # or package list rebuilds the image. Release artifacts still come from CI.
+# Do not add unzip: Git Bash on the Windows runner lacks it, and "dev.sh release"
+# runs that job's packaging steps here.
 ARG GO_VERSION
 FROM docker.io/library/golang:${GO_VERSION} AS go
+RUN CGO_ENABLED=0 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 FROM docker.io/library/ubuntu:24.04
 RUN apt-get update \
@@ -13,9 +16,12 @@ RUN apt-get update \
       libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev \
       gcc-mingw-w64-x86-64 \
       dpkg-dev rpm zstd \
+      clang-18 make curl 7zip \
  && rm -rf /var/lib/apt/lists/* \
+ && ln -s clang-18 /usr/bin/clang \
  && git config --system --add safe.directory /src
 COPY --from=go /usr/local/go /usr/local/go
-ENV GOPATH=/go GOCACHE=/cache/go-build GOTOOLCHAIN=local PATH=/usr/local/go/bin:/go/bin:/usr/sbin:/usr/bin:/sbin:/bin
+COPY --from=go /go/bin/actionlint /usr/local/bin/actionlint
+ENV GOPATH=/go GOCACHE=/cache/go-build GOTOOLCHAIN=local PATH=/usr/local/go/bin:/go/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /src
 CMD ["bash"]

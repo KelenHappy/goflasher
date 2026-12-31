@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs a task from tasks.sh, or any command, in the reusable Podman image, on
 # Linux, macOS, or Git Bash. Without arguments it runs every check and build.
-#   packaging/dev/dev.sh [check|test|race|gui|build-linux|build-windows|all]
+#   packaging/dev/dev.sh [check|test|race|gui|build-linux|build-windows|all|release]
+# "release" rehearses the CI and release workflows; run it before pushing.
 #   packaging/dev/dev.sh run COMMAND [ARG...]
 #   packaging/dev/dev.sh shell
 set -euo pipefail

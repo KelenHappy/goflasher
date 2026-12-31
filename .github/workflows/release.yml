@@ -109,8 +109,13 @@ jobs:
           grep -qa 'Third-party notices' "$root/GoFlasher.exe"
           grep -qa 'Settings -> Licenses' "$root/README-Windows.txt"
           test -z "$(find "$root" -type f \( -name '*.pfx' -o -name '*.p12' -o -name '*.cer' -o -name '*.crt' -o -name '*.key' -o -name '*.pdb' \) -print -quit)"
-          unzip -t "dist/GoFlasher-$VERSION-windows-amd64.zip"
-          unzip -Z1 "dist/GoFlasher-$VERSION-windows-amd64.zip" | grep -Fx "GoFlasher-$VERSION-windows-amd64/GoFlasher.exe"
+          # Git Bash on the runner has no unzip, so use the preinstalled 7z.
+          # Extract the ZIP and check every staged file against its copy there.
+          extracted="$RUNNER_TEMP/portable-zip"
+          7z x -y -bd -o"$(cygpath -w "$extracted")" "dist/GoFlasher-$VERSION-windows-amd64.zip"
+          (cd "$root" && find . -type f -exec sha256sum {} +) >"$RUNNER_TEMP/portable.sha256"
+          grep -F GoFlasher.exe "$RUNNER_TEMP/portable.sha256"
+          (cd "$extracted/GoFlasher-$VERSION-windows-amd64" && sha256sum --check --strict "$RUNNER_TEMP/portable.sha256")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: goflasher-windows-amd64-${{ env.VERSION }}

@@ -87,9 +87,10 @@ jobs:
           # embedded in the binary and shown under Settings.
           grep -F /usr/share/doc/goflasher/copyright <<<"$contents"
 
-          ! grep -F THIRD_PARTY_NOTICES.md <<<"$contents"
-
-          ! grep -F third-party/ <<<"$contents"
+          if grep -F -e THIRD_PARTY_NOTICES.md -e third-party/ <<<"$contents"; then
+            echo "notices must be embedded, not packaged as files" >&2
+            exit 1
+          fi
 
       - name: Validate RPM package
         run: |
@@ -107,9 +108,10 @@ jobs:
 
           grep -F /usr/share/doc/goflasher/copyright <<<"$contents"
 
-          ! grep -F THIRD_PARTY_NOTICES.md <<<"$contents"
-
-          ! grep -F third-party/ <<<"$contents"
+          if grep -F -e THIRD_PARTY_NOTICES.md -e third-party/ <<<"$contents"; then
+            echo "notices must be embedded, not packaged as files" >&2
+            exit 1
+          fi
 
       - name: Validate Arch package
         run: |
@@ -121,9 +123,10 @@ jobs:
 
           grep -F ./usr/share/licenses/goflasher/LICENSE <<<"$contents"
 
-          ! grep -F THIRD_PARTY_NOTICES.md <<<"$contents"
-
-          ! grep -F third-party/ <<<"$contents"
+          if grep -F -e THIRD_PARTY_NOTICES.md -e third-party/ <<<"$contents"; then
+            echo "notices must be embedded, not packaged as files" >&2
+            exit 1
+          fi
 
           tar --zstd -xOf "$arch_path" ./.PKGINFO \
             | grep -F 'depend = polkit'
